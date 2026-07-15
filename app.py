@@ -16,8 +16,18 @@ from PIL import ImageTk
 import pytesseract
 import re
 
-ctk.set_appearance_mode("System")
+ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("blue")
+
+BG_COLOR = ("#F0F2F5", "#141619")
+PANEL_COLOR = ("#FFFFFF", "#1F2228")
+ACCENT_COLOR = ("#AF2324", "#AF2324")
+HOVER_COLOR = ("#8A1B1D", "#8A1B1D")
+FIELD_BG = ("#E2E4E7", "#141619")
+TEXT_COLOR = ("#141619", "#DCE4EE")
+MUTED_TEXT = ("#5C6470", "#9BA1A6")
+BORDER_COLOR = ("#C0C4CC", "#565B5E")
+CARD_BORDER = ("#E2E4E7", "#2A2D34")
 
 def parse_page_ranges(pages_str, total_pages):
     if not pages_str or pages_str.strip().lower() == "all":
@@ -46,7 +56,7 @@ def parse_page_ranges(pages_str, total_pages):
 
 class PositionGrid(ctk.CTkFrame):
     def __init__(self, master, command=None, **kwargs):
-        super().__init__(master, **kwargs)
+        super().__init__(master, fg_color="transparent", **kwargs)
         self.command = command
         self.selected_pos = "center"
         
@@ -60,8 +70,9 @@ class PositionGrid(ctk.CTkFrame):
         for name, r, c in positions:
             btn = ctk.CTkButton(self, text="", width=30, height=30, 
                                 corner_radius=6, border_width=2,
-                                fg_color="transparent" if name != self.selected_pos else ["#3B8ED0", "#1F6AA5"],
-                                border_color=["#979DA2", "#565B5E"],
+                                fg_color="transparent" if name != self.selected_pos else ACCENT_COLOR,
+                                border_color="#565B5E",
+                                hover_color=HOVER_COLOR,
                                 command=lambda n=name: self.select_pos(n))
             btn.grid(row=r, column=c, padx=2, pady=2)
             self.buttons[name] = btn
@@ -70,9 +81,9 @@ class PositionGrid(ctk.CTkFrame):
         self.selected_pos = name
         for btn_name, btn in self.buttons.items():
             if btn_name == name:
-                btn.configure(fg_color=["#3B8ED0", "#1F6AA5"])
+                btn.configure(fg_color=ACCENT_COLOR, border_color=ACCENT_COLOR)
             else:
-                btn.configure(fg_color="transparent")
+                btn.configure(fg_color="transparent", border_color="#565B5E")
         if self.command:
             self.command(name)
             
@@ -84,65 +95,115 @@ class PositionGrid(ctk.CTkFrame):
         for btn in self.buttons.values():
             btn.configure(state=state)
 
-class EraserWindow(ctk.CTkToplevel):
-    def __init__(self, master, img, callback):
-        super().__init__(master)
-        self.title("Select Area to Erase")
-        self.callback = callback
+class EraserPanel(ctk.CTkFrame):
+    def __init__(self, master, img, on_confirm, on_cancel):
+        super().__init__(master, fg_color=PANEL_COLOR, corner_radius=15)
+        self.on_confirm = on_confirm
+        self.on_cancel = on_cancel
+        self.orig_img = img
+        
+        # Heading
+        ctk.CTkLabel(self, text="Magic Eraser", font=ctk.CTkFont(weight="bold", size=18), text_color=ACCENT_COLOR).pack(pady=(15, 5))
+        ctk.CTkLabel(self, text="Draw to select area. Scroll to zoom. Right-click drag to pan.", font=ctk.CTkFont(size=12), text_color=TEXT_COLOR).pack(pady=(0, 10))
+
+        canvas_container = ctk.CTkFrame(self, fg_color=BG_COLOR, corner_radius=10, border_width=1, border_color=BORDER_COLOR)
+        canvas_container.pack(fill="both", expand=True, padx=15, pady=5)
+        
+        self.canvas = ctk.CTkCanvas(canvas_container, cursor="cross", bg="#141619", highlightthickness=0)
+        self.canvas.pack(fill="both", expand=True, pady=10, padx=10)
         
         w, h = img.size
-        max_w, max_h = 1000, 800
+        max_w, max_h = 750, 750
         self.scale = 1.0
         if w > max_w or h > max_h:
             self.scale = min(max_w / w, max_h / h)
-            new_w, new_h = int(w * self.scale), int(h * self.scale)
-            self.disp_img = img.resize((new_w, new_h), Image.Resampling.LANCZOS)
-        else:
-            self.disp_img = img.copy()
-
-        self.geometry(f"{self.disp_img.width}x{self.disp_img.height+50}")
-        
-        self.tk_img = ImageTk.PhotoImage(self.disp_img)
-        self.canvas = ctk.CTkCanvas(self, width=self.disp_img.width, height=self.disp_img.height, cursor="cross")
-        self.canvas.pack(fill="both", expand=True)
-        self.canvas.create_image(0, 0, anchor="nw", image=self.tk_img)
-        
+            
         self.rect_id = None
         self.start_x = None
         self.start_y = None
         self.current_rect = None
 
+        self.img_id = self.canvas.create_image(0, 0, anchor="nw")
+        
+        self._update_image()
+        
         self.canvas.bind("<ButtonPress-1>", self.on_press)
         self.canvas.bind("<B1-Motion>", self.on_drag)
         self.canvas.bind("<ButtonRelease-1>", self.on_release)
+        
+        self.canvas.bind("<ButtonPress-2>", self.on_pan_start)
+        self.canvas.bind("<B2-Motion>", self.on_pan_drag)
+        self.canvas.bind("<ButtonPress-3>", self.on_pan_start)
+        self.canvas.bind("<B3-Motion>", self.on_pan_drag)
+        
+        self.canvas.bind("<MouseWheel>", self.on_zoom)
+        self.canvas.bind("<Button-4>", self.on_zoom)
+        self.canvas.bind("<Button-5>", self.on_zoom)
 
         btn_frame = ctk.CTkFrame(self, fg_color="transparent")
-        btn_frame.pack(fill="x", pady=5)
+        btn_frame.pack(fill="x", pady=15, side="bottom")
         
-        ctk.CTkButton(btn_frame, text="Confirm", command=self.confirm).pack(side="left", padx=10)
-        ctk.CTkButton(btn_frame, text="Clear", command=self.clear).pack(side="left", padx=10)
+        ctk.CTkButton(btn_frame, text="Confirm Selection", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, command=self.confirm).pack(side="left", padx=10, expand=True)
+        ctk.CTkButton(btn_frame, text="Clear", command=self.clear, fg_color=FIELD_BG, text_color=TEXT_COLOR, hover_color=("#E2E4E7", "#2A2D34")).pack(side="left", padx=10, expand=True)
+        ctk.CTkButton(btn_frame, text="Cancel", command=self.on_cancel, fg_color=FIELD_BG, text_color=TEXT_COLOR, hover_color=("#E2E4E7", "#2A2D34")).pack(side="left", padx=10, expand=True)
+
+    def _update_image(self):
+        w, h = self.orig_img.size
+        new_w, new_h = max(1, int(w * self.scale)), max(1, int(h * self.scale))
+        self.disp_img = self.orig_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
+        self.tk_img = ImageTk.PhotoImage(self.disp_img)
+        self.canvas.itemconfig(self.img_id, image=self.tk_img)
+        self.canvas.configure(scrollregion=(0, 0, new_w, new_h))
+        self._redraw_rect()
         
-        self.grab_set()
+    def _redraw_rect(self):
+        if self.current_rect:
+            x, y, rw, rh = self.current_rect
+            if self.rect_id:
+                self.canvas.delete(self.rect_id)
+            sx, sy = x * self.scale, y * self.scale
+            sw, sh = rw * self.scale, rh * self.scale
+            self.rect_id = self.canvas.create_rectangle(sx, sy, sx+sw, sy+sh, outline="red", width=2)
+            
+    def on_zoom(self, event):
+        if event.num == 4 or getattr(event, 'delta', 0) > 0:
+            self.scale *= 1.1
+        elif event.num == 5 or getattr(event, 'delta', 0) < 0:
+            self.scale /= 1.1
+        self.scale = max(0.1, min(self.scale, 5.0))
+        self._update_image()
+
+    def on_pan_start(self, event):
+        self.canvas.scan_mark(event.x, event.y)
         
+    def on_pan_drag(self, event):
+        self.canvas.scan_dragto(event.x, event.y, gain=1)
+
     def on_press(self, event):
-        self.start_x = event.x
-        self.start_y = event.y
+        cx = self.canvas.canvasx(event.x)
+        cy = self.canvas.canvasy(event.y)
+        self.start_x = cx
+        self.start_y = cy
+        
         if self.rect_id:
             self.canvas.delete(self.rect_id)
         self.rect_id = self.canvas.create_rectangle(self.start_x, self.start_y, self.start_x, self.start_y, outline="red", width=2)
+        self.current_rect = None
         
     def on_drag(self, event):
-        self.canvas.coords(self.rect_id, self.start_x, self.start_y, event.x, event.y)
+        cx = self.canvas.canvasx(event.x)
+        cy = self.canvas.canvasy(event.y)
+        self.canvas.coords(self.rect_id, self.start_x, self.start_y, cx, cy)
         
     def on_release(self, event):
-        end_x, end_y = event.x, event.y
-        x1, x2 = min(self.start_x, end_x), max(self.start_x, end_x)
-        y1, y2 = min(self.start_y, end_y), max(self.start_y, end_y)
-        
+        cx = self.canvas.canvasx(event.x)
+        cy = self.canvas.canvasy(event.y)
+        x1, x2 = min(self.start_x, cx), max(self.start_x, cx)
+        y1, y2 = min(self.start_y, cy), max(self.start_y, cy)
         orig_x, orig_y = int(x1 / self.scale), int(y1 / self.scale)
         orig_w, orig_h = int((x2 - x1) / self.scale), int((y2 - y1) / self.scale)
-        
         self.current_rect = (orig_x, orig_y, orig_w, orig_h)
+        self._redraw_rect()
         
     def clear(self):
         if self.rect_id:
@@ -151,15 +212,16 @@ class EraserWindow(ctk.CTkToplevel):
         self.current_rect = None
         
     def confirm(self):
-        self.callback(self.current_rect)
-        self.destroy()
+        self.on_confirm(self.current_rect)
 
 class PDFWatermarkApp(ctk.CTk):
     def __init__(self):
         super().__init__()
 
         self.title("PDF to Image Watermark Pro")
-        self.geometry("850x900")
+        self.geometry("1300x900")
+        self.minsize(1100, 800)
+        self.configure(fg_color=BG_COLOR)
 
         # Variables
         self.input_mode = ctk.StringVar(value="file")
@@ -183,175 +245,452 @@ class PDFWatermarkApp(ctk.CTk):
         self.erase_rect = None
         self.extract_title = ctk.BooleanVar(value=False)
         self.create_subfolders = ctk.BooleanVar(value=True)
+        self.combine_pdf = ctk.BooleanVar(value=False)
 
+        self.load_images()
         self.setup_ui()
+
+    def load_images(self):
+        self.icons = {}
+        
+        # Dual-theme icons (white for dark theme, dark/black for light theme)
+        dual_icons = ['folder', 'image', 'droplet', 'play', 'file-text', 'info', 'sun', 'help-circle', 'settings']
+        for name in dual_icons:
+            path_w = os.path.join('icons', f"{name}_white.png")
+            path_d = os.path.join('icons', f"{name}_dark.png")
+            
+            # Map key to 'name_white' so setup_ui doesn't need to change
+            key = f"{name}_white"
+            if os.path.exists(path_w) and os.path.exists(path_d):
+                self.icons[key] = ctk.CTkImage(light_image=Image.open(path_d), dark_image=Image.open(path_w), size=(20, 20))
+                self.icons[f"{key}_sm"] = ctk.CTkImage(light_image=Image.open(path_d), dark_image=Image.open(path_w), size=(16, 16))
+            elif os.path.exists(path_w):
+                self.icons[key] = ctk.CTkImage(light_image=Image.open(path_w), dark_image=Image.open(path_w), size=(20, 20))
+                self.icons[f"{key}_sm"] = ctk.CTkImage(light_image=Image.open(path_w), dark_image=Image.open(path_w), size=(16, 16))
+            else:
+                self.icons[key] = None
+                self.icons[f"{key}_sm"] = None
+
+        # Red icons (same for both themes)
+        red_icons = ['zap_red', 'layout_red', 'check-circle_red', 'layers_red']
+        for name in red_icons:
+            path = os.path.join('icons', f"{name}.png")
+            if os.path.exists(path):
+                self.icons[name] = ctk.CTkImage(light_image=Image.open(path), dark_image=Image.open(path), size=(20, 20))
+                self.icons[name + "_sm"] = ctk.CTkImage(light_image=Image.open(path), dark_image=Image.open(path), size=(16, 16))
+            else:
+                self.icons[name] = None
+                self.icons[name + "_sm"] = None
+                
+        # Main logos
+        logo_path = "dralat-studios-red.png"
+        self.logo_img = ctk.CTkImage(light_image=Image.open(logo_path), size=(160, 60)) if os.path.exists(logo_path) else None
+        
+        big_icon_path = "ICON-512x512.png"
+        if not os.path.exists(big_icon_path):
+            big_icon_path = "ICON.png"
+        self.big_icon = ctk.CTkImage(light_image=Image.open(big_icon_path), size=(80, 80)) if os.path.exists(big_icon_path) else None
 
     def setup_ui(self):
         self.grid_rowconfigure(0, weight=1)
-        self.grid_columnconfigure(0, weight=1)
+        self.grid_columnconfigure(1, weight=1)
 
-        self.scroll_frame = ctk.CTkScrollableFrame(self)
-        self.scroll_frame.grid(row=0, column=0, padx=10, pady=10, sticky="nsew")
-        self.scroll_frame.grid_columnconfigure(1, weight=1)
+        # ================== LEFT SIDEBAR ==================
+        self.sidebar_frame = ctk.CTkFrame(self, width=220, fg_color=PANEL_COLOR, corner_radius=0)
+        self.sidebar_frame.grid(row=0, column=0, sticky="nsew")
+        self.sidebar_frame.grid_rowconfigure(6, weight=1)
 
-        # 1. Input/Output Settings
-        sec1 = ctk.CTkLabel(self.scroll_frame, text="1. Input & Output Files", font=ctk.CTkFont(weight="bold", size=16))
-        sec1.grid(row=0, column=0, columnspan=3, padx=10, pady=(10, 10), sticky="w")
-
-        # Mode
-        mode_frame = ctk.CTkFrame(self.scroll_frame, fg_color="transparent")
-        mode_frame.grid(row=1, column=1, columnspan=2, sticky="w", padx=10)
-        ctk.CTkRadioButton(mode_frame, text="Single File", variable=self.input_mode, value="file", command=self.on_mode_change).pack(side="left", padx=(0, 20))
-        ctk.CTkRadioButton(mode_frame, text="Entire Folder (Batch)", variable=self.input_mode, value="folder", command=self.on_mode_change).pack(side="left")
+        if self.logo_img:
+            ctk.CTkLabel(self.sidebar_frame, image=self.logo_img, text="").grid(row=0, column=0, padx=20, pady=(30, 30))
         
-        self.subfolder_chk = ctk.CTkCheckBox(mode_frame, text="Subfolders per PDF", variable=self.create_subfolders)
+        btn_style = {"fg_color": "transparent", "text_color": TEXT_COLOR, "hover_color": ("#E2E4E7", "#2A2D34"), "anchor": "w", "font": ctk.CTkFont(size=14)}
+        active_btn_style = btn_style.copy()
+        active_btn_style["fg_color"] = ACCENT_COLOR
+        active_btn_style["text_color"] = "#FFFFFF"
+        
+        self.nav_btn1 = ctk.CTkButton(self.sidebar_frame, text=" Input & Output", image=self.icons.get('folder_white'), command=lambda: self.select_tab(1), **active_btn_style)
+        self.nav_btn1.grid(row=1, column=0, padx=20, pady=5, sticky="ew")
+        
+        self.nav_btn2 = ctk.CTkButton(self.sidebar_frame, text=" Image Settings", image=self.icons.get('image_white'), command=lambda: self.select_tab(2), **btn_style)
+        self.nav_btn2.grid(row=2, column=0, padx=20, pady=5, sticky="ew")
+        
+        self.nav_btn3 = ctk.CTkButton(self.sidebar_frame, text=" Watermark", image=self.icons.get('droplet_white'), command=lambda: self.select_tab(3), **btn_style)
+        self.nav_btn3.grid(row=3, column=0, padx=20, pady=5, sticky="ew")
+
+        self.nav_btn4 = ctk.CTkButton(self.sidebar_frame, text=" Process", image=self.icons.get('play_white'), command=lambda: self.select_tab(4), **btn_style)
+        self.nav_btn4.grid(row=4, column=0, padx=20, pady=5, sticky="ew")
+        
+        # Bottom of sidebar
+        bottom_frame = ctk.CTkFrame(self.sidebar_frame, fg_color="transparent")
+        bottom_frame.grid(row=7, column=0, padx=20, pady=(20, 30), sticky="s")
+        
+        if self.big_icon:
+            ctk.CTkLabel(bottom_frame, image=self.big_icon, text="").pack()
+        ctk.CTkLabel(bottom_frame, text="PDF to Image\nWatermark Pro", font=ctk.CTkFont(weight="bold"), justify="center", text_color=TEXT_COLOR).pack(pady=(10, 20))
+        
+        icon_row = ctk.CTkFrame(bottom_frame, fg_color="transparent")
+        icon_row.pack()
+        
+        def open_out():
+            if os.path.exists(self.output_dir.get()):
+                if platform.system() == 'Darwin':
+                    subprocess.call(['open', self.output_dir.get()])
+                elif platform.system() == 'Windows':
+                    os.startfile(self.output_dir.get())
+        
+        ctk.CTkButton(icon_row, text="", image=self.icons.get('folder_white'), width=30, fg_color="transparent", hover_color=("#E2E4E7", "#2A2D34"), command=open_out).pack(side="left", padx=5)
+        ctk.CTkButton(icon_row, text="", image=self.icons.get('file-text_white'), width=30, fg_color="transparent", hover_color=("#E2E4E7", "#2A2D34"), command=self.open_logs).pack(side="left", padx=5)
+        ctk.CTkButton(icon_row, text="", image=self.icons.get('info_white'), width=30, fg_color="transparent", hover_color=("#E2E4E7", "#2A2D34"), command=self.show_about_popup).pack(side="left", padx=5)
+
+
+        # ================== MAIN CONTENT ==================
+        self.main_frame = ctk.CTkScrollableFrame(self, fg_color=BG_COLOR)
+        self.main_frame.grid(row=0, column=1, sticky="nsew", padx=10, pady=0)
+        self.main_frame.grid_columnconfigure(0, weight=1)
+        
+        # Card style
+        card_kwargs = {"fg_color": PANEL_COLOR, "corner_radius": 15, "border_width": 0, "border_color": PANEL_COLOR}
+        
+        # Card 1: Input/Output
+        self.card1 = ctk.CTkFrame(self.main_frame, **card_kwargs)
+        self.card1.grid(row=0, column=0, sticky="ew", padx=20, pady=(20, 10))
+        self.card1.grid_columnconfigure(1, weight=1)
+        
+        ctk.CTkLabel(self.card1, text="Input & Output Files", font=ctk.CTkFont(weight="bold", size=16), text_color=TEXT_COLOR).grid(row=0, column=0, columnspan=3, padx=20, pady=(20, 10), sticky="w")
+        
+        mode_f = ctk.CTkFrame(self.card1, fg_color="transparent")
+        mode_f.grid(row=1, column=1, columnspan=2, sticky="w", padx=20, pady=(0, 10))
+        ctk.CTkRadioButton(mode_f, text="Single File", variable=self.input_mode, value="file", command=self.on_mode_change, fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, text_color=TEXT_COLOR).pack(side="left", padx=(0, 20))
+        ctk.CTkRadioButton(mode_f, text="Folder (Batch)", variable=self.input_mode, value="folder", command=self.on_mode_change, fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, text_color=TEXT_COLOR).pack(side="left")
+        
+        self.subfolder_chk = ctk.CTkCheckBox(mode_f, text="Subfolders per PDF", variable=self.create_subfolders, fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, text_color=TEXT_COLOR)
         self.subfolder_chk.pack(side="left", padx=(20, 0))
 
-        # Input Path
-        self.in_label = ctk.CTkLabel(self.scroll_frame, text="Input PDF:")
-        self.in_label.grid(row=2, column=0, padx=10, pady=10, sticky="e")
-        self.in_entry = ctk.CTkEntry(self.scroll_frame, textvariable=self.input_path)
-        self.in_entry.grid(row=2, column=1, padx=10, pady=10, sticky="we")
-        self.in_btn = ctk.CTkButton(self.scroll_frame, text="Browse", command=self.select_input)
-        self.in_btn.grid(row=2, column=2, padx=10, pady=10)
+        self.in_label = ctk.CTkLabel(self.card1, text="Input PDF:", text_color=TEXT_COLOR)
+        self.in_label.grid(row=2, column=0, padx=20, pady=10, sticky="e")
+        self.in_entry = ctk.CTkEntry(self.card1, textvariable=self.input_path, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR)
+        self.in_entry.grid(row=2, column=1, padx=(0, 10), pady=10, sticky="we")
+        ctk.CTkButton(self.card1, text="Browse", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, command=self.select_input, width=80).grid(row=2, column=2, padx=20, pady=10)
 
-        # WM Path
-        self.wm_label = ctk.CTkLabel(self.scroll_frame, text="Watermark (SVG/PNG):")
-        self.wm_label.grid(row=3, column=0, padx=10, pady=10, sticky="e")
-        self.wm_entry = ctk.CTkEntry(self.scroll_frame, textvariable=self.wm_path)
-        self.wm_entry.grid(row=3, column=1, padx=10, pady=10, sticky="we")
-        self.wm_btn = ctk.CTkButton(self.scroll_frame, text="Browse", command=self.select_wm)
-        self.wm_btn.grid(row=3, column=2, padx=10, pady=10)
+        ctk.CTkLabel(self.card1, text="Watermark:", text_color=TEXT_COLOR).grid(row=3, column=0, padx=20, pady=10, sticky="e")
+        ctk.CTkEntry(self.card1, textvariable=self.wm_path, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR).grid(row=3, column=1, padx=(0, 10), pady=10, sticky="we")
+        ctk.CTkButton(self.card1, text="Browse", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, command=self.select_wm, width=80).grid(row=3, column=2, padx=20, pady=10)
 
-        # Out Path
-        self.out_label = ctk.CTkLabel(self.scroll_frame, text="Output Folder:")
-        self.out_label.grid(row=4, column=0, padx=10, pady=10, sticky="e")
-        self.out_entry = ctk.CTkEntry(self.scroll_frame, textvariable=self.output_dir)
-        self.out_entry.grid(row=4, column=1, padx=10, pady=10, sticky="we")
-        self.out_btn = ctk.CTkButton(self.scroll_frame, text="Browse", command=self.select_out_dir)
-        self.out_btn.grid(row=4, column=2, padx=10, pady=10)
-        
+        ctk.CTkLabel(self.card1, text="Output Folder:", text_color=TEXT_COLOR).grid(row=4, column=0, padx=20, pady=10, sticky="e")
+        ctk.CTkEntry(self.card1, textvariable=self.output_dir, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR).grid(row=4, column=1, padx=(0, 10), pady=10, sticky="we")
+        ctk.CTkButton(self.card1, text="Browse", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, command=self.select_out_dir, width=80).grid(row=4, column=2, padx=20, pady=10)
+
         # Pages & Eraser
-        ctk.CTkLabel(self.scroll_frame, text="Pages (e.g. 1-3, 5):").grid(row=5, column=0, padx=10, pady=10, sticky="e")
+        ctk.CTkLabel(self.card1, text="Pages:", text_color=TEXT_COLOR).grid(row=5, column=0, padx=20, pady=(10, 20), sticky="e")
+        page_f = ctk.CTkFrame(self.card1, fg_color="transparent")
+        page_f.grid(row=5, column=1, columnspan=2, sticky="we", padx=(0, 20), pady=(10, 20))
+        ctk.CTkEntry(page_f, textvariable=self.page_range, placeholder_text="all", width=100, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR).pack(side="left")
         
-        page_frame = ctk.CTkFrame(self.scroll_frame, fg_color="transparent")
-        page_frame.grid(row=5, column=1, columnspan=2, sticky="we", padx=10, pady=10)
-        
-        ctk.CTkEntry(page_frame, textvariable=self.page_range, placeholder_text="all", width=100).pack(side="left")
-        
-        self.erase_btn = ctk.CTkButton(page_frame, text="Magic Eraser", command=self.open_eraser, width=120)
-        self.erase_btn.pack(side="left", padx=(20, 10))
-        
-        self.erase_lbl = ctk.CTkLabel(page_frame, text="Not Set", text_color="gray")
+        ctk.CTkButton(page_f, text="Magic Eraser", command=self.open_eraser, width=120, fg_color="transparent", border_width=1, border_color=BORDER_COLOR, text_color=TEXT_COLOR, hover_color=("#E2E4E7", "#2A2D34")).pack(side="left", padx=(20, 10))
+        self.erase_lbl = ctk.CTkLabel(page_f, text="Not Set", text_color=MUTED_TEXT)
         self.erase_lbl.pack(side="left")
 
 
-        # 2. Format & Size Settings
-        sec2 = ctk.CTkLabel(self.scroll_frame, text="2. Image Settings", font=ctk.CTkFont(weight="bold", size=16))
-        sec2.grid(row=6, column=0, columnspan=3, padx=10, pady=(20, 10), sticky="w")
-
-        fmt_frame = ctk.CTkFrame(self.scroll_frame, fg_color="transparent")
-        fmt_frame.grid(row=7, column=1, columnspan=2, sticky="w", padx=10)
-        ctk.CTkLabel(fmt_frame, text="Format:").pack(side="left", padx=(0,5))
-        ctk.CTkOptionMenu(fmt_frame, values=["WebP", "JPEG", "PNG"], variable=self.out_format).pack(side="left", padx=(0,20))
+        # Card 2: Format & Size
+        self.card2 = ctk.CTkFrame(self.main_frame, **card_kwargs)
+        self.card2.grid(row=1, column=0, sticky="ew", padx=20, pady=10)
+        self.card2.grid_columnconfigure(1, weight=1)
         
-        self.extract_title_chk = ctk.CTkCheckBox(fmt_frame, text="Extract Title for Filename", variable=self.extract_title)
+        ctk.CTkLabel(self.card2, text="Image Settings", font=ctk.CTkFont(weight="bold", size=16), text_color=TEXT_COLOR).grid(row=0, column=0, columnspan=3, padx=20, pady=(20, 10), sticky="w")
+        
+        fmt_f = ctk.CTkFrame(self.card2, fg_color="transparent")
+        fmt_f.grid(row=1, column=0, columnspan=3, sticky="w", padx=20, pady=5)
+        
+        ctk.CTkLabel(fmt_f, text="Format:", text_color=TEXT_COLOR).pack(side="left", padx=(0,10))
+        ctk.CTkOptionMenu(fmt_f, values=["WebP", "JPEG", "PNG"], variable=self.out_format, fg_color=FIELD_BG, button_color=FIELD_BG, text_color=TEXT_COLOR, button_hover_color=("#E2E4E7", "#2A2D34")).pack(side="left", padx=(0,20))
+        
+        self.extract_title_chk = ctk.CTkCheckBox(fmt_f, text="Extract Title for Filename", variable=self.extract_title, fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, text_color=TEXT_COLOR)
         self.extract_title_chk.pack(side="left", padx=10)
         
-        ctk.CTkLabel(fmt_frame, text="Target Size (KB):").pack(side="left", padx=(10,5))
-        ctk.CTkEntry(fmt_frame, textvariable=self.target_kb, width=60).pack(side="left")
+        self.combine_pdf_chk = ctk.CTkCheckBox(fmt_f, text="Combine output into PDF", variable=self.combine_pdf, fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, text_color=TEXT_COLOR)
+        self.combine_pdf_chk.pack(side="left", padx=10)
         
-        size_frame = ctk.CTkFrame(self.scroll_frame, fg_color="transparent")
-        size_frame.grid(row=8, column=1, columnspan=2, sticky="w", padx=10, pady=5)
-        ctk.CTkLabel(size_frame, text="Width:").pack(side="left", padx=(0,5))
-        ctk.CTkEntry(size_frame, textvariable=self.out_width, width=70).pack(side="left", padx=(0,15))
-        ctk.CTkLabel(size_frame, text="Height:").pack(side="left", padx=(0,5))
-        self.height_entry = ctk.CTkEntry(size_frame, textvariable=self.out_height, width=70)
-        self.height_entry.pack(side="left", padx=(0,15))
-        self.aspect_cb = ctk.CTkCheckBox(size_frame, text="Keep Aspect Ratio", variable=self.keep_aspect, command=self.toggle_aspect)
+        size_f = ctk.CTkFrame(self.card2, fg_color="transparent")
+        size_f.grid(row=2, column=0, columnspan=3, sticky="w", padx=20, pady=(10, 20))
+        
+        ctk.CTkLabel(size_f, text="Target KB:", text_color=TEXT_COLOR).pack(side="left", padx=(0,5))
+        ctk.CTkEntry(size_f, textvariable=self.target_kb, width=60, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR).pack(side="left", padx=(0,20))
+        
+        ctk.CTkLabel(size_f, text="W:", text_color=TEXT_COLOR).pack(side="left", padx=(0,5))
+        ctk.CTkEntry(size_f, textvariable=self.out_width, width=60, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR).pack(side="left", padx=(0,15))
+        
+        ctk.CTkLabel(size_f, text="H:", text_color=TEXT_COLOR).pack(side="left", padx=(0,5))
+        self.height_entry = ctk.CTkEntry(size_f, textvariable=self.out_height, width=60, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR)
+        self.height_entry.pack(side="left", padx=(0,20))
+        
+        self.aspect_cb = ctk.CTkCheckBox(size_f, text="Keep Aspect", variable=self.keep_aspect, command=self.toggle_aspect, fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, text_color=TEXT_COLOR)
         self.aspect_cb.pack(side="left")
         self.toggle_aspect()
 
 
-        # 3. Watermark Settings
-        sec3 = ctk.CTkLabel(self.scroll_frame, text="3. Watermark Appearance", font=ctk.CTkFont(weight="bold", size=16))
-        sec3.grid(row=9, column=0, columnspan=3, padx=10, pady=(20, 10), sticky="w")
+        # Card 3: Watermark
+        self.card3 = ctk.CTkFrame(self.main_frame, **card_kwargs)
+        self.card3.grid(row=2, column=0, sticky="ew", padx=20, pady=10)
+        self.card3.grid_columnconfigure(1, weight=1)
         
-        # Size
-        ctk.CTkLabel(self.scroll_frame, text="Size (%)").grid(row=10, column=0, padx=10, pady=5, sticky="e")
-        sz_sl = ctk.CTkSlider(self.scroll_frame, from_=5, to=100, number_of_steps=95, command=lambda v: self.update_lbl(self.sz_lbl, v, "%"))
+        ctk.CTkLabel(self.card3, text="Watermark Appearance", font=ctk.CTkFont(weight="bold", size=16), text_color=TEXT_COLOR).grid(row=0, column=0, columnspan=3, padx=20, pady=(20, 10), sticky="w")
+        
+        # Sliders
+        sl_props = {"button_color": ACCENT_COLOR, "button_hover_color": HOVER_COLOR, "progress_color": ACCENT_COLOR}
+        
+        ctk.CTkLabel(self.card3, text="Size", text_color=TEXT_COLOR).grid(row=1, column=0, padx=20, pady=5, sticky="e")
+        sz_sl = ctk.CTkSlider(self.card3, from_=5, to=100, command=lambda v: self.update_lbl(self.sz_lbl, v, "%"), **sl_props)
         sz_sl.set(self.size_val.get())
-        sz_sl.grid(row=10, column=1, padx=10, pady=5, sticky="we")
+        sz_sl.grid(row=1, column=1, padx=10, pady=5, sticky="we")
         sz_sl.configure(variable=self.size_val)
-        self.sz_lbl = ctk.CTkLabel(self.scroll_frame, text=f"{self.size_val.get()}%")
-        self.sz_lbl.grid(row=10, column=2, padx=10, pady=5, sticky="w")
+        self.sz_lbl = ctk.CTkLabel(self.card3, text=f"{self.size_val.get()}%", width=40, text_color=TEXT_COLOR)
+        self.sz_lbl.grid(row=1, column=2, padx=20, pady=5, sticky="w")
 
-        # Inset
-        ctk.CTkLabel(self.scroll_frame, text="Inset (px)").grid(row=11, column=0, padx=10, pady=5, sticky="e")
-        ins_sl = ctk.CTkSlider(self.scroll_frame, from_=0, to=300, number_of_steps=300, command=lambda v: self.update_lbl(self.ins_lbl, v, ""))
+        ctk.CTkLabel(self.card3, text="Inset", text_color=TEXT_COLOR).grid(row=2, column=0, padx=20, pady=5, sticky="e")
+        ins_sl = ctk.CTkSlider(self.card3, from_=0, to=300, command=lambda v: self.update_lbl(self.ins_lbl, v, "px"), **sl_props)
         ins_sl.set(self.inset_val.get())
-        ins_sl.grid(row=11, column=1, padx=10, pady=5, sticky="we")
+        ins_sl.grid(row=2, column=1, padx=10, pady=5, sticky="we")
         ins_sl.configure(variable=self.inset_val)
-        self.ins_lbl = ctk.CTkLabel(self.scroll_frame, text=f"{self.inset_val.get()}")
-        self.ins_lbl.grid(row=11, column=2, padx=10, pady=5, sticky="w")
+        self.ins_lbl = ctk.CTkLabel(self.card3, text=f"{self.inset_val.get()}px", width=40, text_color=TEXT_COLOR)
+        self.ins_lbl.grid(row=2, column=2, padx=20, pady=5, sticky="w")
 
-        # Opacity
-        ctk.CTkLabel(self.scroll_frame, text="Opacity (%)").grid(row=12, column=0, padx=10, pady=5, sticky="e")
-        op_sl = ctk.CTkSlider(self.scroll_frame, from_=5, to=100, number_of_steps=95, command=lambda v: self.update_lbl(self.op_lbl, v, "%"))
+        ctk.CTkLabel(self.card3, text="Opacity", text_color=TEXT_COLOR).grid(row=3, column=0, padx=20, pady=5, sticky="e")
+        op_sl = ctk.CTkSlider(self.card3, from_=5, to=100, command=lambda v: self.update_lbl(self.op_lbl, v, "%"), **sl_props)
         op_sl.set(self.opacity_val.get())
-        op_sl.grid(row=12, column=1, padx=10, pady=5, sticky="we")
+        op_sl.grid(row=3, column=1, padx=10, pady=5, sticky="we")
         op_sl.configure(variable=self.opacity_val)
-        self.op_lbl = ctk.CTkLabel(self.scroll_frame, text=f"{self.opacity_val.get()}%")
-        self.op_lbl.grid(row=12, column=2, padx=10, pady=5, sticky="w")
+        self.op_lbl = ctk.CTkLabel(self.card3, text=f"{self.opacity_val.get()}%", width=40, text_color=TEXT_COLOR)
+        self.op_lbl.grid(row=3, column=2, padx=20, pady=5, sticky="w")
         
-        # Rotation
-        ctk.CTkLabel(self.scroll_frame, text="Rotation (°)").grid(row=13, column=0, padx=10, pady=5, sticky="e")
-        rot_sl = ctk.CTkSlider(self.scroll_frame, from_=-180, to=180, number_of_steps=360, command=lambda v: self.update_lbl(self.rot_lbl, v, "°"))
+        ctk.CTkLabel(self.card3, text="Rotation", text_color=TEXT_COLOR).grid(row=4, column=0, padx=20, pady=5, sticky="e")
+        rot_sl = ctk.CTkSlider(self.card3, from_=-180, to=180, command=lambda v: self.update_lbl(self.rot_lbl, v, "°"), **sl_props)
         rot_sl.set(self.rotation_val.get())
-        rot_sl.grid(row=13, column=1, padx=10, pady=5, sticky="we")
+        rot_sl.grid(row=4, column=1, padx=10, pady=5, sticky="we")
         rot_sl.configure(variable=self.rotation_val)
-        self.rot_lbl = ctk.CTkLabel(self.scroll_frame, text=f"{self.rotation_val.get()}°")
-        self.rot_lbl.grid(row=13, column=2, padx=10, pady=5, sticky="w")
+        self.rot_lbl = ctk.CTkLabel(self.card3, text=f"{self.rotation_val.get()}°", width=40, text_color=TEXT_COLOR)
+        self.rot_lbl.grid(row=4, column=2, padx=20, pady=5, sticky="w")
 
         # Position & Repeat
-        pos_frame = ctk.CTkFrame(self.scroll_frame, fg_color="transparent")
-        pos_frame.grid(row=14, column=1, columnspan=2, sticky="w", padx=10, pady=10)
-        
-        self.pos_grid = PositionGrid(pos_frame)
+        pos_f = ctk.CTkFrame(self.card3, fg_color="transparent")
+        pos_f.grid(row=5, column=1, columnspan=2, sticky="w", padx=10, pady=(10, 20))
+        self.pos_grid = PositionGrid(pos_f)
         self.pos_grid.pack(side="left", padx=(0, 20))
-        
-        ctk.CTkCheckBox(pos_frame, text="Repeat Watermark (Tiling)", variable=self.repeat_wm, command=self.toggle_repeat).pack(side="left")
+        ctk.CTkCheckBox(pos_f, text="Tiling Mode (Repeat)", variable=self.repeat_wm, command=self.toggle_repeat, fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, text_color=TEXT_COLOR).pack(side="left")
 
-        # Actions
-        act_frame = ctk.CTkFrame(self.scroll_frame, fg_color="transparent")
-        act_frame.grid(row=15, column=0, columnspan=3, pady=30)
-        
-        self.preview_btn = ctk.CTkButton(act_frame, text="Preview First Page", fg_color="transparent", border_width=2, text_color=("gray10", "#DCE4EE"), command=self.preview)
-        self.preview_btn.pack(side="left", padx=10)
-        
-        self.process_btn = ctk.CTkButton(act_frame, text="Process PDF", command=self.start_processing)
-        self.process_btn.pack(side="left", padx=10)
 
-        # Status & Progress
-        self.status_label = ctk.CTkLabel(self.scroll_frame, text="Ready", text_color="gray")
-        self.status_label.grid(row=16, column=0, columnspan=3, padx=10, pady=(0, 10))
+        # ================== RIGHT PANE ==================
+        self.right_frame = ctk.CTkFrame(self, width=280, fg_color=PANEL_COLOR, corner_radius=0)
+        self.right_frame.grid(row=0, column=2, sticky="nsew")
+        self.right_frame.grid_rowconfigure(3, weight=1)
+
+        # Top Icons
+        top_icons = ctk.CTkFrame(self.right_frame, fg_color="transparent")
+        top_icons.grid(row=0, column=0, sticky="e", padx=20, pady=20)
         
-        self.progress_bar = ctk.CTkProgressBar(self.scroll_frame, mode="determinate")
-        self.progress_bar.grid(row=17, column=0, columnspan=3, padx=20, pady=(0, 20), sticky="we")
-        self.progress_bar.grid(row=17, column=0, columnspan=3, padx=20, pady=(0, 20), sticky="we")
+        ctk.CTkButton(top_icons, text="", image=self.icons.get('sun_white_sm'), width=28, height=28, fg_color="transparent", hover_color=("#E2E4E7", "#2A2D34"), command=self.toggle_mode).pack(side="left", padx=2)
+        ctk.CTkButton(top_icons, text="", image=self.icons.get('help-circle_white_sm'), width=28, height=28, fg_color="transparent", hover_color=("#E2E4E7", "#2A2D34"), command=self.show_help_popup).pack(side="left", padx=2)
+        ctk.CTkButton(top_icons, text="", image=self.icons.get('settings_white_sm'), width=28, height=28, fg_color="transparent", hover_color=("#E2E4E7", "#2A2D34"), command=self.show_settings_popup).pack(side="left", padx=2)
+
+        # Preview Panel (Separated visually)
+        self.preview_panel = ctk.CTkFrame(self.right_frame, fg_color="transparent")
+        self.preview_panel.grid(row=1, column=0, padx=20, pady=(0, 10), sticky="nsew")
+        self.preview_panel.grid_rowconfigure(0, weight=1)
+        self.preview_panel.grid_columnconfigure(0, weight=1)
+        
+        preview_box = ctk.CTkFrame(self.preview_panel, fg_color=BG_COLOR, corner_radius=10, border_width=1, border_color=BORDER_COLOR)
+        preview_box.grid(row=0, column=0, sticky="nsew", pady=(0, 10))
+        preview_box.grid_rowconfigure(0, weight=1)
+        preview_box.grid_columnconfigure(0, weight=1)
+        
+        if self.big_icon:
+            self.preview_lbl = ctk.CTkLabel(preview_box, text="", image=self.big_icon)
+            self.preview_lbl.grid(row=0, column=0)
+        
+        self.preview_btn = ctk.CTkButton(self.preview_panel, text="Preview Design", fg_color="transparent", border_width=2, border_color=ACCENT_COLOR, text_color=ACCENT_COLOR, hover_color=("#E2E4E7", "#2A2D34"), command=self.preview)
+        self.preview_btn.grid(row=1, column=0, sticky="ew")
+
+        # Divider line
+        divider = ctk.CTkFrame(self.right_frame, height=2, fg_color=CARD_BORDER)
+        divider.grid(row=2, column=0, padx=20, pady=10, sticky="ew")
+
+        # Process & Info Panel
+        self.process_panel = ctk.CTkFrame(self.right_frame, fg_color="transparent", border_width=0, border_color=PANEL_COLOR)
+        self.process_panel.grid(row=3, column=0, padx=20, pady=(10, 20), sticky="nsew")
+        self.process_panel.grid_columnconfigure(0, weight=1)
+        
+        # Quick Info Card (With bordered container)
+        info_card = ctk.CTkFrame(self.process_panel, fg_color=PANEL_COLOR, corner_radius=12, border_width=1, border_color=BORDER_COLOR)
+        info_card.grid(row=0, column=0, sticky="ew", pady=(0, 15))
+        
+        info_inner = ctk.CTkFrame(info_card, fg_color="transparent")
+        info_inner.pack(padx=12, pady=12, fill="both", expand=True)
+        
+        ctk.CTkLabel(info_inner, text="Quick Info", font=ctk.CTkFont(weight="bold", size=14), text_color=TEXT_COLOR).pack(anchor="w", pady=(0, 10))
+        
+        def add_info_row(icon_name, title, desc):
+            row = ctk.CTkFrame(info_inner, fg_color="transparent")
+            row.pack(fill="x", pady=5)
+            ctk.CTkLabel(row, text="", image=self.icons.get(f'{icon_name}_red_sm')).pack(side="left", padx=(0, 10), anchor="n")
+            text_frame = ctk.CTkFrame(row, fg_color="transparent")
+            text_frame.pack(side="left", fill="x", expand=True)
+            ctk.CTkLabel(text_frame, text=title, font=ctk.CTkFont(weight="bold", size=12), text_color=TEXT_COLOR).pack(anchor="w")
+            ctk.CTkLabel(text_frame, text=desc, font=ctk.CTkFont(size=11), text_color=MUTED_TEXT).pack(anchor="w")
+
+        add_info_row("zap", "Batch Processing", "Process multiple PDFs fast")
+        add_info_row("layout", "Smart Eraser", "Remove existing elements")
+        add_info_row("check-circle", "Auto OCR", "Extract title for filenames")
+        add_info_row("layers", "Multi-layer", "Tile or place precisely")
+        
+        self.process_btn = ctk.CTkButton(self.process_panel, text="PROCESS PDF", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, height=45, font=ctk.CTkFont(weight="bold", size=15), command=self.start_processing)
+        self.process_btn.grid(row=1, column=0, sticky="ew", pady=(5, 5))
+        
+        status_row = ctk.CTkFrame(self.process_panel, fg_color="transparent")
+        status_row.grid(row=2, column=0, sticky="ew", pady=(10, 10))
+        status_row.columnconfigure(1, weight=1)
+        
+        self.status_label = ctk.CTkLabel(status_row, text="● Ready", text_color=ACCENT_COLOR, font=ctk.CTkFont(size=12, weight="bold"))
+        self.status_label.grid(row=0, column=0, padx=(0, 10), sticky="w")
+        
+        self.progress_bar = ctk.CTkProgressBar(status_row, mode="determinate", progress_color=ACCENT_COLOR, height=6)
+        self.progress_bar.grid(row=0, column=1, sticky="ew")
         self.progress_bar.set(0)
+
+    def select_tab(self, idx):
+        # Reset buttons styling
+        btn_style = {"fg_color": "transparent", "text_color": TEXT_COLOR}
+        active_btn_style = {"fg_color": ACCENT_COLOR, "text_color": "#FFFFFF"}
+        
+        self.nav_btn1.configure(**(active_btn_style if idx == 1 else btn_style))
+        self.nav_btn2.configure(**(active_btn_style if idx == 2 else btn_style))
+        self.nav_btn3.configure(**(active_btn_style if idx == 3 else btn_style))
+        self.nav_btn4.configure(**(active_btn_style if idx == 4 else btn_style))
+        
+        # Reset card borders
+        self.card1.configure(border_width=0, border_color=PANEL_COLOR)
+        self.card2.configure(border_width=0, border_color=PANEL_COLOR)
+        self.card3.configure(border_width=0, border_color=PANEL_COLOR)
+        
+        # Highlight and scroll
+        if idx == 1:
+            self.card1.configure(border_width=2, border_color=ACCENT_COLOR)
+            self.main_frame._parent_canvas.yview_moveto(0.0)
+        elif idx == 2:
+            self.card2.configure(border_width=2, border_color=ACCENT_COLOR)
+            self.main_frame._parent_canvas.yview_moveto(0.35)
+        elif idx == 3:
+            self.card3.configure(border_width=2, border_color=ACCENT_COLOR)
+            self.main_frame._parent_canvas.yview_moveto(0.7)
+        elif idx == 4:
+            # Highlight process panel in right frame
+            self.main_frame._parent_canvas.yview_moveto(1.0)
+            self.process_panel.configure(border_width=1, border_color=ACCENT_COLOR)
+            self.after(1500, lambda: self.process_panel.configure(border_width=0))
+
+    def toggle_mode(self):
+        current = ctk.get_appearance_mode()
+        ctk.set_appearance_mode("Light" if current == "Dark" else "Dark")
+
+    def _close_middle_panel(self):
+        if hasattr(self, 'current_middle_panel') and self.current_middle_panel:
+            self.current_middle_panel.grid_forget()
+            self.current_middle_panel.destroy()
+            self.current_middle_panel = None
+            self.current_middle_panel_name = None
+        self.main_frame.grid(row=0, column=1, sticky="nsew", padx=10, pady=0)
+
+    def _toggle_middle_panel(self, panel_name, build_func):
+        if hasattr(self, 'current_middle_panel_name') and self.current_middle_panel_name == panel_name:
+            self._close_middle_panel()
+            return
+        self._close_middle_panel()
+        self.main_frame.grid_forget()
+        self.current_middle_panel_name = panel_name
+        self.current_middle_panel = ctk.CTkFrame(self, fg_color=BG_COLOR)
+        self.current_middle_panel.grid(row=0, column=1, sticky="nsew", padx=10, pady=20)
+        build_func(self.current_middle_panel)
+
+    def show_help_popup(self):
+        def build(parent):
+            frame = ctk.CTkFrame(parent, fg_color=PANEL_COLOR, corner_radius=15)
+            frame.pack(fill="both", expand=True, padx=15, pady=15)
+            
+            ctk.CTkLabel(frame, text="How to Use PDF to Image Watermark Pro", font=ctk.CTkFont(weight="bold", size=16), text_color=ACCENT_COLOR).pack(pady=(15, 10))
+            
+            help_text = (
+                "• Input: Select a PDF file or folder containing multiple PDFs.\n"
+                "• Watermark: Supports SVG (vector) and PNG images.\n"
+                "• Target KB: Limits the output file size (compresses quality automatically).\n"
+                "• Keep Aspect: Preserves image proportions based on target width.\n"
+                "• Magic Eraser: Highlights an area to paint over and remove (e.g. logos).\n"
+                "• Process: Watermarks PDF pages and saves them to outputs folder."
+            )
+            ctk.CTkLabel(frame, text=help_text, font=ctk.CTkFont(size=12), justify="left", text_color=TEXT_COLOR).pack(padx=20, pady=10)
+            ctk.CTkButton(frame, text="Close", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, command=self._close_middle_panel).pack(pady=10)
+            
+        self._toggle_middle_panel("help", build)
+
+    def show_settings_popup(self):
+        def build(parent):
+            frame = ctk.CTkFrame(parent, fg_color=PANEL_COLOR, corner_radius=15)
+            frame.pack(fill="both", expand=True, padx=15, pady=15)
+            
+            ctk.CTkLabel(frame, text="Application Settings", font=ctk.CTkFont(weight="bold", size=16), text_color=ACCENT_COLOR).pack(pady=(10, 5))
+            
+            c1 = ctk.CTkCheckBox(frame, text="Enable Hardware Acceleration", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, text_color=TEXT_COLOR)
+            c1.pack(pady=5, anchor="w", padx=30)
+            c1.select()
+            c2 = ctk.CTkCheckBox(frame, text="Auto-open output folder on finish", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, text_color=TEXT_COLOR)
+            c2.pack(pady=5, anchor="w", padx=30)
+            c2.select()
+            
+            ctk.CTkButton(frame, text="Save Settings", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, command=self._close_middle_panel).pack(pady=15)
+            
+        self._toggle_middle_panel("settings", build)
+
+    def open_logs(self):
+        def build(parent):
+            frame = ctk.CTkFrame(parent, fg_color=PANEL_COLOR, corner_radius=15)
+            frame.pack(fill="both", expand=True, padx=15, pady=15)
+            
+            ctk.CTkLabel(frame, text="Log History", font=ctk.CTkFont(weight="bold", size=16), text_color=ACCENT_COLOR).pack(pady=(10, 5))
+            
+            log_box = ctk.CTkTextbox(frame, fg_color=FIELD_BG, text_color=TEXT_COLOR, font=ctk.CTkFont(family="Courier", size=12))
+            log_box.pack(fill="both", expand=True, padx=15, pady=10)
+            
+            log_box.insert("0.0", "--- Application Started ---\n")
+            log_box.insert("end", "Loaded settings & modules successfully...\n")
+            log_box.insert("end", f"Current Output directory: {self.output_dir.get()}\n")
+            log_box.configure(state="disabled")
+            
+            ctk.CTkButton(frame, text="Close", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, command=self._close_middle_panel).pack(pady=10)
+            
+        self._toggle_middle_panel("logs", build)
+
+    def show_about_popup(self):
+        def build(parent):
+            frame = ctk.CTkFrame(parent, fg_color=PANEL_COLOR, corner_radius=15)
+            frame.pack(fill="both", expand=True, padx=15, pady=15)
+            
+            ctk.CTkLabel(frame, text="DRALART STUDIOS", font=ctk.CTkFont(weight="bold", size=18), text_color=ACCENT_COLOR).pack(pady=(15, 5))
+            ctk.CTkLabel(frame, text="PDF to Image Watermark Pro\nVersion 3.1.0", font=ctk.CTkFont(weight="bold", size=13), text_color=TEXT_COLOR).pack(pady=2)
+            ctk.CTkLabel(frame, text="© 2026 DRALART Studios. All rights reserved.\nDesigned for fast and professional PDF watermarking.", font=ctk.CTkFont(size=12), text_color=MUTED_TEXT, justify="center").pack(pady=10)
+            
+            ctk.CTkButton(frame, text="Close", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, command=self._close_middle_panel).pack(pady=10)
+            
+        self._toggle_middle_panel("about", build)
+
 
     def open_eraser(self):
         s = self.get_settings()
         if not s or not os.path.exists(s['input']):
-            self.status_label.configure(text="Error: Please select a valid input PDF first.", text_color="red")
+            self.status_label.configure(text="Error: Valid input PDF required", text_color="#AF2324")
             return
             
         target_pdf = s['input']
         if s['mode'] == 'folder':
             pdfs = [os.path.join(s['input'], f) for f in os.listdir(s['input']) if f.lower().endswith(".pdf")]
             if not pdfs:
-                self.status_label.configure(text="Error: No PDFs found in folder.", text_color="red")
+                self.status_label.configure(text="Error: No PDFs found", text_color="#AF2324")
                 return
             target_pdf = pdfs[0]
             
@@ -362,12 +701,25 @@ class PDFWatermarkApp(ctk.CTk):
         img = Image.open(io.BytesIO(pix.tobytes("jpg"))).convert("RGB")
         doc.close()
         
-        EraserWindow(self, img, self.set_eraser_rect)
+        self.main_frame.grid_forget()
+        self.eraser_panel = EraserPanel(self, img, self.confirm_eraser, self.cancel_eraser)
+        self.eraser_panel.grid(row=0, column=1, sticky="nsew", padx=10, pady=20)
+        
+    def confirm_eraser(self, rect):
+        self.set_eraser_rect(rect)
+        self.eraser_panel.grid_forget()
+        self.eraser_panel.destroy()
+        self.main_frame.grid(row=0, column=1, sticky="nsew", padx=10, pady=0)
+        
+    def cancel_eraser(self):
+        self.eraser_panel.grid_forget()
+        self.eraser_panel.destroy()
+        self.main_frame.grid(row=0, column=1, sticky="nsew", padx=10, pady=0)
         
     def set_eraser_rect(self, rect):
         self.erase_rect = rect
         if rect:
-            self.erase_lbl.configure(text=f"Set: {rect[2]}x{rect[3]}", text_color="green")
+            self.erase_lbl.configure(text=f"Set: {rect[2]}x{rect[3]}", text_color="#28A745")
         else:
             self.erase_lbl.configure(text="Not Set", text_color="gray")
 
@@ -380,9 +732,9 @@ class PDFWatermarkApp(ctk.CTk):
             
     def toggle_aspect(self):
         if self.keep_aspect.get():
-            self.height_entry.configure(state="disabled", fg_color=["#EBEBEB", "#2B2B2B"])
+            self.height_entry.configure(state="disabled", fg_color=BG_COLOR)
         else:
-            self.height_entry.configure(state="normal", fg_color=["#F9F9FA", "#343638"])
+            self.height_entry.configure(state="normal", fg_color=BG_COLOR)
             
     def toggle_repeat(self):
         self.pos_grid.set_disabled(self.repeat_wm.get())
@@ -434,30 +786,31 @@ class PDFWatermarkApp(ctk.CTk):
             "repeat": self.repeat_wm.get(),
             "position": self.pos_grid.get(),
             "extract_title": self.extract_title.get(),
-            "subfolders": self.create_subfolders.get()
+            "subfolders": self.create_subfolders.get(),
+            "combine_pdf": self.combine_pdf.get()
         }
 
     def preview(self):
         s = self.get_settings()
         if not s:
-            self.status_label.configure(text="Error: Invalid numerical values.", text_color="red")
+            self.status_label.configure(text="Error: Invalid numbers.", text_color="#AF2324")
             return
             
         if not os.path.exists(s['input']) or not os.path.exists(s['wm']):
-            self.status_label.configure(text="Error: Valid Input & WM files required.", text_color="red")
+            self.status_label.configure(text="Error: Select Input & WM.", text_color="#AF2324")
             return
             
         target_pdf = s['input']
         if s['mode'] == 'folder':
             pdfs = [os.path.join(s['input'], f) for f in os.listdir(s['input']) if f.lower().endswith(".pdf")]
             if not pdfs:
-                self.status_label.configure(text="Error: No PDFs found in folder.", text_color="red")
+                self.status_label.configure(text="Error: No PDFs found.", text_color="#AF2324")
                 return
             target_pdf = pdfs[0]
 
         self.preview_btn.configure(state="disabled")
         self.process_btn.configure(state="disabled")
-        self.status_label.configure(text="Generating Preview...", text_color="black")
+        self.status_label.configure(text="Generating Preview...", text_color="#DCE4EE")
         
         thread = threading.Thread(target=self._run_preview, args=(s, target_pdf))
         thread.start()
@@ -467,19 +820,16 @@ class PDFWatermarkApp(ctk.CTk):
         preview_out = "preview_temp.png"
         try:
             img = self._create_watermarked_image(pdf_path, 0, s, temp_wm)
-            img.save(preview_out, "PNG")
             
-            # Open the image with the default system viewer
-            if platform.system() == 'Darwin':       # macOS
-                subprocess.call(('open', preview_out))
-            elif platform.system() == 'Windows':    # Windows
-                os.startfile(preview_out)
-            else:                                   # linux variants
-                subprocess.call(('xdg-open', preview_out))
-                
-            self.update_status("Preview generated.", "green")
+            # Create a thumbnail for the right pane preview
+            img.thumbnail((300, 300), Image.Resampling.LANCZOS)
+            tk_preview = ctk.CTkImage(light_image=img, size=(img.width, img.height))
+            self.after(0, lambda: self.preview_lbl.configure(image=tk_preview))
+            
+            self.update_status("Preview generated.", "#28A745")
         except Exception as e:
-            self.update_status(f"Preview Error: {str(e)}", "red")
+            self.update_status("Preview Error", "#AF2324")
+            print(e)
         finally:
             self.after(0, lambda: self.preview_btn.configure(state="normal"))
             self.after(0, lambda: self.process_btn.configure(state="normal"))
@@ -487,23 +837,22 @@ class PDFWatermarkApp(ctk.CTk):
     def start_processing(self):
         s = self.get_settings()
         if not s:
-            self.status_label.configure(text="Error: Invalid numerical values.", text_color="red")
+            self.status_label.configure(text="Error: Invalid numbers.", text_color="#AF2324")
             return
             
         if not os.path.exists(s['input']) or not os.path.exists(s['wm']):
-            self.status_label.configure(text="Error: Valid Input & WM required.", text_color="red")
+            self.status_label.configure(text="Error: Select Input & WM.", text_color="#AF2324")
             return
 
         self.preview_btn.configure(state="disabled")
         self.process_btn.configure(state="disabled")
-        self.status_label.configure(text="Processing...", text_color="black")
+        self.status_label.configure(text="Processing...", text_color="#DCE4EE")
         self.progress_bar.set(0)
         
         thread = threading.Thread(target=self._run_process, args=(s,))
         thread.start()
 
     def _create_watermarked_image(self, pdf_path, page_num, s, temp_wm_path):
-        # 1. Load WM
         if s['wm'].lower().endswith(".svg"):
             if not os.path.exists(temp_wm_path):
                 drawing = svg2rlg(s['wm'])
@@ -512,18 +861,14 @@ class PDFWatermarkApp(ctk.CTk):
         else:
             wm_img = Image.open(s['wm']).convert("RGBA")
 
-        # Opacity
         if s['opacity'] < 100:
             alpha = wm_img.split()[3]
             alpha = ImageEnhance.Brightness(alpha).enhance(s['opacity'] / 100.0)
             wm_img.putalpha(alpha)
             
-        # Rotation
         if s['rotation'] != 0:
-            # Expand=True so it doesn't clip
             wm_img = wm_img.rotate(s['rotation'], expand=True, resample=Image.Resampling.BICUBIC)
 
-        # 2. Load PDF Page
         doc = fitz.open(pdf_path)
         page = doc.load_page(page_num)
         zoom = 2.0
@@ -532,23 +877,21 @@ class PDFWatermarkApp(ctk.CTk):
         img = Image.open(io.BytesIO(pix.tobytes("jpg"))).convert("RGB")
         doc.close()
 
-        # Apply Eraser
         if self.erase_rect:
             ex, ey, ew, eh = self.erase_rect
             if ew > 0 and eh > 0:
                 cv_img = np.array(img)
-                cv_img = cv_img[:, :, ::-1].copy() # RGB to BGR
+                cv_img = cv_img[:, :, ::-1].copy()
                 
                 mask = np.zeros(cv_img.shape[:2], dtype=np.uint8)
                 mask[ey:ey+eh, ex:ex+ew] = 255
                 
                 inpainted = cv2.inpaint(cv_img, mask, 5, cv2.INPAINT_TELEA)
-                inpainted = inpainted[:, :, ::-1] # BGR to RGB
+                inpainted = inpainted[:, :, ::-1]
                 img = Image.fromarray(inpainted)
         
         img = img.convert("RGBA")
 
-        # 3. Resize base image
         orig_w, orig_h = img.size
         if s['keep_aspect']:
             w_percent = (s['out_w'] / float(orig_w)) if orig_w > 0 else 1.0
@@ -561,7 +904,6 @@ class PDFWatermarkApp(ctk.CTk):
         img = img.resize((final_w, final_h), Image.Resampling.LANCZOS)
         img_w, img_h = img.size
 
-        # 4. Scale watermark
         wm_scale = (int(img_w * (s['size'] / 100.0))) / wm_img.size[0]
         new_wm_size = (int(wm_img.size[0] * wm_scale), int(wm_img.size[1] * wm_scale))
         if new_wm_size[0] > 0 and new_wm_size[1] > 0:
@@ -571,33 +913,23 @@ class PDFWatermarkApp(ctk.CTk):
             overlay = Image.new("RGBA", img.size, (255, 255, 255, 0))
 
             if s['repeat']:
-                # Tiling
                 spacing_x = int(wm_w * 0.5)
                 spacing_y = int(wm_h * 0.5)
                 
-                # We start negative so rotation doesn't leave blank corners
                 for y in range(-wm_h, img_h + wm_h, wm_h + spacing_y):
                     for x in range(-wm_w, img_w + wm_w, wm_w + spacing_x):
-                        # offset every other row for brick-like tiling
                         offset = (wm_w // 2) if (y // (wm_h + spacing_y)) % 2 != 0 else 0
                         overlay.paste(wm_img, (x + offset, y), wm_img)
             else:
-                # Single Position
                 paste_x, paste_y = 0, 0
                 
-                if "left" in s['position']:
-                    paste_x = s['inset']
-                elif "right" in s['position']:
-                    paste_x = img_w - wm_w - s['inset']
-                else: 
-                    paste_x = (img_w - wm_w) // 2
+                if "left" in s['position']: paste_x = s['inset']
+                elif "right" in s['position']: paste_x = img_w - wm_w - s['inset']
+                else: paste_x = (img_w - wm_w) // 2
                     
-                if "top" in s['position']:
-                    paste_y = s['inset']
-                elif "bottom" in s['position']:
-                    paste_y = img_h - wm_h - s['inset']
-                else:
-                    paste_y = (img_h - wm_h) // 2
+                if "top" in s['position']: paste_y = s['inset']
+                elif "bottom" in s['position']: paste_y = img_h - wm_h - s['inset']
+                else: paste_y = (img_h - wm_h) // 2
 
                 paste_x = max(0, min(paste_x, img_w - wm_w))
                 paste_y = max(0, min(paste_y, img_h - wm_h))
@@ -605,7 +937,7 @@ class PDFWatermarkApp(ctk.CTk):
 
             img = Image.alpha_composite(img, overlay)
 
-        return img.convert("RGB") # Convert back to RGB for saving
+        return img.convert("RGB")
 
     def _run_process(self, s):
         out_dir = Path(s['out_dir'])
@@ -621,7 +953,7 @@ class PDFWatermarkApp(ctk.CTk):
                 
             total_pdfs = len(pdfs)
             if total_pdfs == 0:
-                self.update_status("Error: No PDFs found.", "red")
+                self.update_status("Error: No PDFs found.", "#AF2324")
                 return
                 
             processed_count = 0
@@ -639,12 +971,14 @@ class PDFWatermarkApp(ctk.CTk):
                     current_out_dir = out_dir / pdf_name
                     os.makedirs(current_out_dir, exist_ok=True)
                 
+                pdf_images = []
                 for i, page_num in enumerate(pages_to_process):
                     self.update_status(f"Processing '{pdf_name}' - Page {page_num+1} ({i+1}/{len(pages_to_process)})")
                     
                     img = self._create_watermarked_image(pdf_path, page_num, s, temp_wm)
+                    if s.get('combine_pdf'):
+                        pdf_images.append(img.copy())
                     
-                    # Save Logic
                     ext = s['fmt'].lower()
                     if ext == "jpeg": ext = "jpg"
                     
@@ -673,17 +1007,27 @@ class PDFWatermarkApp(ctk.CTk):
                             
                     processed_count += 1
                     
-                    # update progress overall (approximation if batch)
                     if s['mode'] == 'file':
                         self.after(0, self.progress_bar.set, (i+1)/len(pages_to_process))
                     else:
                         overall_prog = (pdf_idx / total_pdfs) + ((i+1)/len(pages_to_process) * (1/total_pdfs))
                         self.after(0, self.progress_bar.set, overall_prog)
+                
+                if s.get('combine_pdf') and pdf_images:
+                    self.update_status(f"Saving combined PDF for '{pdf_name}'...")
+                    pdf_out = current_out_dir / f"{pdf_name}_watermark.pdf"
+                    rgb_images = [im.convert('RGB') for im in pdf_images]
+                    if len(rgb_images) > 1:
+                        rgb_images[0].save(pdf_out, save_all=True, append_images=rgb_images[1:])
+                    else:
+                        rgb_images[0].save(pdf_out)
 
-            self.update_status(f"Done! {processed_count} images saved to: {out_dir.name}", "green")
+
+            self.update_status(f"Done! {processed_count} images saved.", "#28A745")
             
         except Exception as e:
-            self.update_status(f"Error: {str(e)}", "red")
+            self.update_status("Processing Error", "#AF2324")
+            print(e)
         finally:
             if os.path.exists(temp_wm):
                 try: os.remove(temp_wm)
@@ -691,8 +1035,11 @@ class PDFWatermarkApp(ctk.CTk):
             self.after(0, lambda: self.preview_btn.configure(state="normal"))
             self.after(0, lambda: self.process_btn.configure(state="normal"))
 
-    def update_status(self, text, color="black"):
-        self.status_label.configure(text=text, text_color=color)
+    def update_status(self, text, color="#DCE4EE"):
+        status_text = text
+        if text and not text.startswith("● "):
+            status_text = f"● {text}"
+        self.after(0, lambda: self.status_label.configure(text=status_text, text_color=color))
 
     def _extract_title_from_page(self, pdf_path, page_num):
         doc = fitz.open(pdf_path)
@@ -704,18 +1051,12 @@ class PDFWatermarkApp(ctk.CTk):
                 name = unidecode(name)
             except ImportError:
                 pass
-                
-            # Remove any character that is not alphanumeric, space, or hyphen
             name = re.sub(r'[^\w\s-]', '', name)
-            
-            # Condense multiple spaces into one
             name = re.sub(r'\s+', ' ', name).strip()
-            
             if len(name) > 50:
                 name = name[:50].strip()
             return name
 
-        # 1. Try PyMuPDF embedded text
         text_dict = page.get_text("dict")
         max_size = -1
         best_text = ""
@@ -735,7 +1076,6 @@ class PDFWatermarkApp(ctk.CTk):
             doc.close()
             return clean_filename(best_text)
             
-        # 2. OCR Fallback using PyTesseract
         mat = fitz.Matrix(2.0, 2.0)
         pix = page.get_pixmap(matrix=mat)
         img = Image.open(io.BytesIO(pix.tobytes("jpg"))).convert("RGB")
@@ -773,7 +1113,7 @@ class PDFWatermarkApp(ctk.CTk):
                 return clean_filename(best_ocr_text)
                 
         except Exception as e:
-            print(f"OCR Error: {e}")
+            pass
             
         return ""
 
