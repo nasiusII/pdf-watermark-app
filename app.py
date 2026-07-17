@@ -16,6 +16,12 @@ from PIL import ImageTk
 import pytesseract
 import re
 
+if platform.system() == 'Darwin':
+    for t_path in ['/opt/homebrew/bin/tesseract', '/usr/local/bin/tesseract']:
+        if os.path.exists(t_path):
+            pytesseract.pytesseract.tesseract_cmd = t_path
+            break
+
 ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("blue")
 
@@ -1216,12 +1222,22 @@ class PDFWatermarkApp(ctk.CTk):
                 line_heights[line_id].append(h)
                 line_texts[line_id].append(text)
                 
+            line_avg_heights = []
+            max_height = -1
+            
             for line_id in line_heights:
                 avg_h = sum(line_heights[line_id]) / len(line_heights[line_id])
+                line_avg_heights.append((avg_h, " ".join(line_texts[line_id])))
                 if avg_h > max_height:
                     max_height = avg_h
-                    best_ocr_text = " ".join(line_texts[line_id])
                     
+            best_ocr_text_parts = []
+            for avg_h, text in line_avg_heights:
+                if avg_h >= max_height * 0.7:
+                    best_ocr_text_parts.append(text)
+                    
+            best_ocr_text = " ".join(best_ocr_text_parts)
+            
             if best_ocr_text:
                 return clean_filename(best_ocr_text)
                 
