@@ -246,9 +246,78 @@ class PDFWatermarkApp(ctk.CTk):
         self.extract_title = ctk.BooleanVar(value=False)
         self.create_subfolders = ctk.BooleanVar(value=True)
         self.combine_pdf = ctk.BooleanVar(value=False)
+        
+        self.keep_original_size = ctk.BooleanVar(value=False)
+        self.image_quality = ctk.IntVar(value=95)
 
+        self.load_settings()
         self.load_images()
         self.setup_ui()
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+
+    def load_settings(self):
+        import json
+        settings_file = os.path.join(os.path.dirname(__file__), "settings.json")
+        if os.path.exists(settings_file):
+            try:
+                with open(settings_file, "r") as f:
+                    s = json.load(f)
+                    if "input_mode" in s: self.input_mode.set(s["input_mode"])
+                    if "input_path" in s: self.input_path.set(s["input_path"])
+                    if "wm_path" in s: self.wm_path.set(s["wm_path"])
+                    if "output_dir" in s: self.output_dir.set(s["output_dir"])
+                    if "page_range" in s: self.page_range.set(s["page_range"])
+                    if "out_format" in s: self.out_format.set(s["out_format"])
+                    if "target_kb" in s: self.target_kb.set(s["target_kb"])
+                    if "out_width" in s: self.out_width.set(s["out_width"])
+                    if "out_height" in s: self.out_height.set(s["out_height"])
+                    if "keep_aspect" in s: self.keep_aspect.set(s["keep_aspect"])
+                    if "size_val" in s: self.size_val.set(s["size_val"])
+                    if "inset_val" in s: self.inset_val.set(s["inset_val"])
+                    if "opacity_val" in s: self.opacity_val.set(s["opacity_val"])
+                    if "rotation_val" in s: self.rotation_val.set(s["rotation_val"])
+                    if "repeat_wm" in s: self.repeat_wm.set(s["repeat_wm"])
+                    if "extract_title" in s: self.extract_title.set(s["extract_title"])
+                    if "create_subfolders" in s: self.create_subfolders.set(s["create_subfolders"])
+                    if "combine_pdf" in s: self.combine_pdf.set(s["combine_pdf"])
+                    if "keep_original_size" in s: self.keep_original_size.set(s["keep_original_size"])
+                    if "image_quality" in s: self.image_quality.set(s["image_quality"])
+                    if "erase_rect" in s: self.erase_rect = tuple(s["erase_rect"]) if s["erase_rect"] else None
+            except Exception as e:
+                print("Error loading settings:", e)
+
+    def on_close(self):
+        import json
+        settings_file = os.path.join(os.path.dirname(__file__), "settings.json")
+        try:
+            s = {
+                "input_mode": self.input_mode.get(),
+                "input_path": self.input_path.get(),
+                "wm_path": self.wm_path.get(),
+                "output_dir": self.output_dir.get(),
+                "page_range": self.page_range.get(),
+                "out_format": self.out_format.get(),
+                "target_kb": self.target_kb.get(),
+                "out_width": self.out_width.get(),
+                "out_height": self.out_height.get(),
+                "keep_aspect": self.keep_aspect.get(),
+                "size_val": self.size_val.get(),
+                "inset_val": self.inset_val.get(),
+                "opacity_val": self.opacity_val.get(),
+                "rotation_val": self.rotation_val.get(),
+                "repeat_wm": self.repeat_wm.get(),
+                "extract_title": self.extract_title.get(),
+                "create_subfolders": self.create_subfolders.get(),
+                "combine_pdf": self.combine_pdf.get(),
+                "keep_original_size": self.keep_original_size.get(),
+                "image_quality": self.image_quality.get(),
+                "erase_rect": self.erase_rect
+            }
+            with open(settings_file, "w") as f:
+                json.dump(s, f)
+        except Exception as e:
+            print("Error saving settings:", e)
+        self.destroy()
 
     def load_images(self):
         self.icons = {}
@@ -412,20 +481,38 @@ class PDFWatermarkApp(ctk.CTk):
         
         size_f = ctk.CTkFrame(self.card2, fg_color="transparent")
         size_f.grid(row=2, column=0, columnspan=3, sticky="w", padx=20, pady=(10, 20))
+
+        self.orig_size_cb = ctk.CTkCheckBox(size_f, text="Keep Original Size", variable=self.keep_original_size, command=self.toggle_original_size, fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, text_color=TEXT_COLOR)
+        self.orig_size_cb.pack(side="left", padx=(0, 15))
+
+        self.size_options_f = ctk.CTkFrame(size_f, fg_color="transparent")
+        self.size_options_f.pack(side="left")
         
-        ctk.CTkLabel(size_f, text="Target KB:", text_color=TEXT_COLOR).pack(side="left", padx=(0,5))
-        ctk.CTkEntry(size_f, textvariable=self.target_kb, width=60, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR).pack(side="left", padx=(0,20))
+        ctk.CTkLabel(self.size_options_f, text="Target KB:", text_color=TEXT_COLOR).pack(side="left", padx=(0,5))
+        ctk.CTkEntry(self.size_options_f, textvariable=self.target_kb, width=60, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR).pack(side="left", padx=(0,15))
         
-        ctk.CTkLabel(size_f, text="W:", text_color=TEXT_COLOR).pack(side="left", padx=(0,5))
-        ctk.CTkEntry(size_f, textvariable=self.out_width, width=60, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR).pack(side="left", padx=(0,15))
+        ctk.CTkLabel(self.size_options_f, text="W:", text_color=TEXT_COLOR).pack(side="left", padx=(0,5))
+        ctk.CTkEntry(self.size_options_f, textvariable=self.out_width, width=60, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR).pack(side="left", padx=(0,10))
         
-        ctk.CTkLabel(size_f, text="H:", text_color=TEXT_COLOR).pack(side="left", padx=(0,5))
-        self.height_entry = ctk.CTkEntry(size_f, textvariable=self.out_height, width=60, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR)
-        self.height_entry.pack(side="left", padx=(0,20))
+        ctk.CTkLabel(self.size_options_f, text="H:", text_color=TEXT_COLOR).pack(side="left", padx=(0,5))
+        self.height_entry = ctk.CTkEntry(self.size_options_f, textvariable=self.out_height, width=60, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR)
+        self.height_entry.pack(side="left", padx=(0,15))
         
-        self.aspect_cb = ctk.CTkCheckBox(size_f, text="Keep Aspect", variable=self.keep_aspect, command=self.toggle_aspect, fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, text_color=TEXT_COLOR)
+        self.aspect_cb = ctk.CTkCheckBox(self.size_options_f, text="Keep Aspect", variable=self.keep_aspect, command=self.toggle_aspect, fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, text_color=TEXT_COLOR)
         self.aspect_cb.pack(side="left")
+
+        self.quality_f = ctk.CTkFrame(size_f, fg_color="transparent")
+        
+        ctk.CTkLabel(self.quality_f, text="Quality:", text_color=TEXT_COLOR).pack(side="left", padx=(0,5))
+        qual_sl = ctk.CTkSlider(self.quality_f, from_=1, to=100, command=lambda v: self.update_lbl(self.qual_lbl, v, "%"), button_color=ACCENT_COLOR, button_hover_color=HOVER_COLOR, progress_color=ACCENT_COLOR, width=100)
+        qual_sl.set(self.image_quality.get())
+        qual_sl.pack(side="left", padx=10)
+        qual_sl.configure(variable=self.image_quality)
+        self.qual_lbl = ctk.CTkLabel(self.quality_f, text=f"{self.image_quality.get()}%", width=40, text_color=TEXT_COLOR)
+        self.qual_lbl.pack(side="left")
+
         self.toggle_aspect()
+        self.toggle_original_size()
 
 
         # Card 3: Watermark
@@ -735,6 +822,14 @@ class PDFWatermarkApp(ctk.CTk):
             self.height_entry.configure(state="disabled", fg_color=BG_COLOR)
         else:
             self.height_entry.configure(state="normal", fg_color=BG_COLOR)
+
+    def toggle_original_size(self):
+        if self.keep_original_size.get():
+            self.size_options_f.pack_forget()
+            self.quality_f.pack(side="left")
+        else:
+            self.quality_f.pack_forget()
+            self.size_options_f.pack(side="left")
             
     def toggle_repeat(self):
         self.pos_grid.set_disabled(self.repeat_wm.get())
@@ -744,7 +839,7 @@ class PDFWatermarkApp(ctk.CTk):
 
     def select_input(self):
         if self.input_mode.get() == "file":
-            path = filedialog.askopenfilename(filetypes=[("PDF files", "*.pdf")])
+            path = filedialog.askopenfilename(filetypes=[("PDF & Images", "*.pdf *.png *.jpg *.jpeg *.webp *.tiff *.tif"), ("All files", "*.*")])
         else:
             path = filedialog.askdirectory()
         if path:
@@ -786,8 +881,10 @@ class PDFWatermarkApp(ctk.CTk):
             "repeat": self.repeat_wm.get(),
             "position": self.pos_grid.get(),
             "extract_title": self.extract_title.get(),
-            "subfolders": self.create_subfolders.get(),
-            "combine_pdf": self.combine_pdf.get()
+            "create_subfolders": self.create_subfolders.get(),
+            "combine_pdf": self.combine_pdf.get(),
+            "keep_original_size": self.keep_original_size.get(),
+            "image_quality": self.image_quality.get()
         }
 
     def preview(self):
@@ -869,13 +966,17 @@ class PDFWatermarkApp(ctk.CTk):
         if s['rotation'] != 0:
             wm_img = wm_img.rotate(s['rotation'], expand=True, resample=Image.Resampling.BICUBIC)
 
-        doc = fitz.open(pdf_path)
-        page = doc.load_page(page_num)
-        zoom = 2.0
-        mat = fitz.Matrix(zoom, zoom)
-        pix = page.get_pixmap(matrix=mat)
-        img = Image.open(io.BytesIO(pix.tobytes("jpg"))).convert("RGB")
-        doc.close()
+        is_pdf = pdf_path.lower().endswith('.pdf')
+        if is_pdf:
+            doc = fitz.open(pdf_path)
+            page = doc.load_page(page_num)
+            zoom = 2.0
+            mat = fitz.Matrix(zoom, zoom)
+            pix = page.get_pixmap(matrix=mat)
+            img = Image.open(io.BytesIO(pix.tobytes("jpg"))).convert("RGB")
+            doc.close()
+        else:
+            img = Image.open(pdf_path).convert("RGB")
 
         if self.erase_rect:
             ex, ey, ew, eh = self.erase_rect
@@ -893,7 +994,10 @@ class PDFWatermarkApp(ctk.CTk):
         img = img.convert("RGBA")
 
         orig_w, orig_h = img.size
-        if s['keep_aspect']:
+        if s.get('keep_original_size', False):
+            final_w = orig_w
+            final_h = orig_h
+        elif s['keep_aspect']:
             w_percent = (s['out_w'] / float(orig_w)) if orig_w > 0 else 1.0
             final_h = int(float(orig_h) * w_percent)
             final_w = s['out_w']
@@ -946,28 +1050,33 @@ class PDFWatermarkApp(ctk.CTk):
         
         try:
             pdfs = []
+            valid_exts = (".pdf", ".png", ".jpg", ".jpeg", ".webp", ".tiff", ".tif")
             if s['mode'] == 'file':
                 pdfs = [s['input']]
             else:
-                pdfs = [os.path.join(s['input'], f) for f in os.listdir(s['input']) if f.lower().endswith(".pdf")]
+                pdfs = [os.path.join(s['input'], f) for f in os.listdir(s['input']) if f.lower().endswith(valid_exts)]
                 
             total_pdfs = len(pdfs)
             if total_pdfs == 0:
-                self.update_status("Error: No PDFs found.", "#AF2324")
+                self.update_status("Error: No valid files found.", "#AF2324")
                 return
                 
             processed_count = 0
             
             for pdf_idx, pdf_path in enumerate(pdfs):
-                doc = fitz.open(pdf_path)
-                total_pages = len(doc)
-                pages_to_process = parse_page_ranges(s['pages'], total_pages)
-                doc.close()
+                is_pdf = pdf_path.lower().endswith('.pdf')
+                if is_pdf:
+                    doc = fitz.open(pdf_path)
+                    total_pages = len(doc)
+                    pages_to_process = parse_page_ranges(s['pages'], total_pages)
+                    doc.close()
+                else:
+                    pages_to_process = [0]
                 
                 pdf_name = Path(pdf_path).stem
                 
                 current_out_dir = out_dir
-                if s['mode'] == 'folder' and s.get('subfolders', False):
+                if s['mode'] == 'folder' and s.get('create_subfolders', False):
                     current_out_dir = out_dir / pdf_name
                     os.makedirs(current_out_dir, exist_ok=True)
                 
@@ -983,27 +1092,31 @@ class PDFWatermarkApp(ctk.CTk):
                     if ext == "jpeg": ext = "jpg"
                     
                     filename = f"p{page_num + 1}_{pdf_name}.{ext}"
-                    if s['extract_title']:
+                    if s['extract_title'] and is_pdf:
                         title = self._extract_title_from_page(pdf_path, page_num)
                         if title:
                             if len(pages_to_process) > 1:
                                 filename = f"p{page_num + 1}_{title}.{ext}"
                             else:
                                 filename = f"{title}.{ext}"
+                    elif not is_pdf:
+                        filename = f"{pdf_name}.{ext}"
 
                     out_file = current_out_dir / filename
                     
                     if s['fmt'] == "PNG":
                         img.save(out_file, "PNG")
                     else:
-                        quality = 95
                         format_val = "JPEG" if s['fmt'] == "JPEG" else "WEBP"
-                        
-                        while quality > 10:
-                            img.save(out_file, format_val, quality=quality)
-                            if os.path.getsize(out_file) < s['target_kb'] * 1024:
-                                break
-                            quality -= 10
+                        if s.get('keep_original_size', False):
+                            img.save(out_file, format_val, quality=s.get('image_quality', 95))
+                        else:
+                            quality = 95
+                            while quality > 10:
+                                img.save(out_file, format_val, quality=quality)
+                                if os.path.getsize(out_file) < s['target_kb'] * 1024:
+                                    break
+                                quality -= 10
                             
                     processed_count += 1
                     
