@@ -255,10 +255,22 @@ class PDFWatermarkApp(ctk.CTk):
         
         self.keep_original_size = ctk.BooleanVar(value=False)
         self.image_quality = ctk.IntVar(value=95)
+        
+        self.no_watermark = ctk.BooleanVar(value=False)
+        self.recent_watermarks = []
+        self.recent_wm_map = {}
 
         self.load_settings()
         self.load_images()
         self.setup_ui()
+        
+        # Ensure recent watermarks dropdown is populated & initial state synced
+        if self.wm_path.get() and os.path.exists(self.wm_path.get()):
+            self.add_recent_watermark(self.wm_path.get())
+        else:
+            self.update_recent_wm_dropdown()
+        self.toggle_no_watermark()
+
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
     def load_settings(self):
@@ -288,6 +300,8 @@ class PDFWatermarkApp(ctk.CTk):
                     if "combine_pdf" in s: self.combine_pdf.set(s["combine_pdf"])
                     if "keep_original_size" in s: self.keep_original_size.set(s["keep_original_size"])
                     if "image_quality" in s: self.image_quality.set(s["image_quality"])
+                    if "no_watermark" in s: self.no_watermark.set(s["no_watermark"])
+                    if "recent_watermarks" in s: self.recent_watermarks = s["recent_watermarks"]
                     if "erase_rect" in s: self.erase_rect = tuple(s["erase_rect"]) if s["erase_rect"] else None
             except Exception as e:
                 print("Error loading settings:", e)
@@ -317,6 +331,8 @@ class PDFWatermarkApp(ctk.CTk):
                 "combine_pdf": self.combine_pdf.get(),
                 "keep_original_size": self.keep_original_size.get(),
                 "image_quality": self.image_quality.get(),
+                "no_watermark": self.no_watermark.get(),
+                "recent_watermarks": self.recent_watermarks,
                 "erase_rect": self.erase_rect
             }
             with open(settings_file, "w") as f:
@@ -447,18 +463,30 @@ class PDFWatermarkApp(ctk.CTk):
         self.in_entry.grid(row=2, column=1, padx=(0, 10), pady=10, sticky="we")
         ctk.CTkButton(self.card1, text="Browse", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, command=self.select_input, width=80).grid(row=2, column=2, padx=20, pady=10)
 
-        ctk.CTkLabel(self.card1, text="Watermark:", text_color=TEXT_COLOR).grid(row=3, column=0, padx=20, pady=10, sticky="e")
-        ctk.CTkEntry(self.card1, textvariable=self.wm_path, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR).grid(row=3, column=1, padx=(0, 10), pady=10, sticky="we")
-        ctk.CTkButton(self.card1, text="Browse", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, command=self.select_wm, width=80).grid(row=3, column=2, padx=20, pady=10)
+        ctk.CTkLabel(self.card1, text="Watermark:", text_color=TEXT_COLOR).grid(row=3, column=0, padx=20, pady=(10, 2), sticky="e")
+        self.wm_entry = ctk.CTkEntry(self.card1, textvariable=self.wm_path, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR)
+        self.wm_entry.grid(row=3, column=1, padx=(0, 10), pady=(10, 2), sticky="we")
+        self.wm_browse_btn = ctk.CTkButton(self.card1, text="Browse", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, command=self.select_wm, width=80)
+        self.wm_browse_btn.grid(row=3, column=2, padx=20, pady=(10, 2))
 
-        ctk.CTkLabel(self.card1, text="Output Folder:", text_color=TEXT_COLOR).grid(row=4, column=0, padx=20, pady=10, sticky="e")
-        ctk.CTkEntry(self.card1, textvariable=self.output_dir, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR).grid(row=4, column=1, padx=(0, 10), pady=10, sticky="we")
-        ctk.CTkButton(self.card1, text="Browse", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, command=self.select_out_dir, width=80).grid(row=4, column=2, padx=20, pady=10)
+        wm_sub_f = ctk.CTkFrame(self.card1, fg_color="transparent")
+        wm_sub_f.grid(row=4, column=1, columnspan=2, sticky="w", padx=(0, 20), pady=(2, 10))
+        
+        ctk.CTkLabel(wm_sub_f, text="Recent:", text_color=MUTED_TEXT).pack(side="left", padx=(0, 5))
+        self.recent_wm_dropdown = ctk.CTkOptionMenu(wm_sub_f, values=["No recent watermarks"], command=self.on_recent_wm_select, fg_color=FIELD_BG, button_color=FIELD_BG, text_color=TEXT_COLOR, button_hover_color=("#E2E4E7", "#2A2D34"), width=160)
+        self.recent_wm_dropdown.pack(side="left", padx=(0, 15))
+
+        self.no_wm_cb = ctk.CTkCheckBox(wm_sub_f, text="No Watermark (Skip)", variable=self.no_watermark, command=self.toggle_no_watermark, fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, text_color=TEXT_COLOR)
+        self.no_wm_cb.pack(side="left")
+
+        ctk.CTkLabel(self.card1, text="Output Folder:", text_color=TEXT_COLOR).grid(row=5, column=0, padx=20, pady=10, sticky="e")
+        ctk.CTkEntry(self.card1, textvariable=self.output_dir, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR).grid(row=5, column=1, padx=(0, 10), pady=10, sticky="we")
+        ctk.CTkButton(self.card1, text="Browse", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, command=self.select_out_dir, width=80).grid(row=5, column=2, padx=20, pady=10)
 
         # Pages & Eraser
-        ctk.CTkLabel(self.card1, text="Pages:", text_color=TEXT_COLOR).grid(row=5, column=0, padx=20, pady=(10, 20), sticky="e")
+        ctk.CTkLabel(self.card1, text="Pages:", text_color=TEXT_COLOR).grid(row=6, column=0, padx=20, pady=(10, 20), sticky="e")
         page_f = ctk.CTkFrame(self.card1, fg_color="transparent")
-        page_f.grid(row=5, column=1, columnspan=2, sticky="we", padx=(0, 20), pady=(10, 20))
+        page_f.grid(row=6, column=1, columnspan=2, sticky="we", padx=(0, 20), pady=(10, 20))
         ctk.CTkEntry(page_f, textvariable=self.page_range, placeholder_text="all", width=100, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR).pack(side="left")
         
         ctk.CTkButton(page_f, text="Magic Eraser", command=self.open_eraser, width=120, fg_color="transparent", border_width=1, border_color=BORDER_COLOR, text_color=TEXT_COLOR, hover_color=("#E2E4E7", "#2A2D34")).pack(side="left", padx=(20, 10))
@@ -843,6 +871,58 @@ class PDFWatermarkApp(ctk.CTk):
     def update_lbl(self, lbl, val, suffix):
         lbl.configure(text=f"{int(val)}{suffix}")
 
+    def toggle_no_watermark(self):
+        state = "disabled" if self.no_watermark.get() else "normal"
+        if hasattr(self, 'wm_entry'): self.wm_entry.configure(state=state)
+        if hasattr(self, 'wm_browse_btn'): self.wm_browse_btn.configure(state=state)
+        if hasattr(self, 'recent_wm_dropdown'): self.recent_wm_dropdown.configure(state=state)
+
+    def on_recent_wm_select(self, choice):
+        if not hasattr(self, 'recent_wm_map') or choice not in self.recent_wm_map:
+            return
+        full_path = self.recent_wm_map[choice]
+        if os.path.exists(full_path):
+            self.wm_path.set(full_path)
+            if self.no_watermark.get():
+                self.no_watermark.set(False)
+                self.toggle_no_watermark()
+
+    def update_recent_wm_dropdown(self):
+        self.recent_watermarks = [p for p in self.recent_watermarks if os.path.exists(p)]
+        if not self.recent_watermarks:
+            values = ["No recent watermarks"]
+            self.recent_wm_map = {}
+        else:
+            self.recent_wm_map = {}
+            values = []
+            for p in self.recent_watermarks:
+                name = os.path.basename(p)
+                if name in self.recent_wm_map:
+                    parent = os.path.basename(os.path.dirname(p))
+                    name = f"{parent}/{name}"
+                self.recent_wm_map[name] = p
+                values.append(name)
+        
+        if hasattr(self, 'recent_wm_dropdown'):
+            self.recent_wm_dropdown.configure(values=values)
+            current_p = self.wm_path.get()
+            if current_p and current_p in self.recent_watermarks:
+                for k, v in self.recent_wm_map.items():
+                    if v == current_p:
+                        self.recent_wm_dropdown.set(k)
+                        break
+            elif values:
+                self.recent_wm_dropdown.set(values[0])
+
+    def add_recent_watermark(self, path):
+        if not path or not os.path.exists(path):
+            return
+        if path in self.recent_watermarks:
+            self.recent_watermarks.remove(path)
+        self.recent_watermarks.insert(0, path)
+        self.recent_watermarks = self.recent_watermarks[:10]
+        self.update_recent_wm_dropdown()
+
     def select_input(self):
         if self.input_mode.get() == "file":
             path = filedialog.askopenfilename(filetypes=[("PDF & Images", "*.pdf *.png *.jpg *.jpeg *.webp *.tiff *.tif"), ("All files", "*.*")])
@@ -852,9 +932,13 @@ class PDFWatermarkApp(ctk.CTk):
             self.input_path.set(path)
 
     def select_wm(self):
-        path = filedialog.askopenfilename(filetypes=[("Image files", "*.svg *.png")])
+        path = filedialog.askopenfilename(filetypes=[("Image files", "*.svg *.png *.jpg *.jpeg *.webp"), ("All files", "*.*")])
         if path:
             self.wm_path.set(path)
+            self.add_recent_watermark(path)
+            if self.no_watermark.get():
+                self.no_watermark.set(False)
+                self.toggle_no_watermark()
 
     def select_out_dir(self):
         path = filedialog.askdirectory()
@@ -890,7 +974,8 @@ class PDFWatermarkApp(ctk.CTk):
             "create_subfolders": self.create_subfolders.get(),
             "combine_pdf": self.combine_pdf.get(),
             "keep_original_size": self.keep_original_size.get(),
-            "image_quality": self.image_quality.get()
+            "image_quality": self.image_quality.get(),
+            "no_watermark": self.no_watermark.get()
         }
 
     def preview(self):
@@ -899,8 +984,12 @@ class PDFWatermarkApp(ctk.CTk):
             self.status_label.configure(text="Error: Invalid numbers.", text_color="#AF2324")
             return
             
-        if not os.path.exists(s['input']) or not os.path.exists(s['wm']):
-            self.status_label.configure(text="Error: Select Input & WM.", text_color="#AF2324")
+        if not os.path.exists(s['input']):
+            self.status_label.configure(text="Error: Select Input File/Folder.", text_color="#AF2324")
+            return
+
+        if not s.get('no_watermark', False) and not os.path.exists(s['wm']):
+            self.status_label.configure(text="Error: Select Watermark Image.", text_color="#AF2324")
             return
             
         target_pdf = s['input']
@@ -943,8 +1032,12 @@ class PDFWatermarkApp(ctk.CTk):
             self.status_label.configure(text="Error: Invalid numbers.", text_color="#AF2324")
             return
             
-        if not os.path.exists(s['input']) or not os.path.exists(s['wm']):
-            self.status_label.configure(text="Error: Select Input & WM.", text_color="#AF2324")
+        if not os.path.exists(s['input']):
+            self.status_label.configure(text="Error: Select Input File/Folder.", text_color="#AF2324")
+            return
+
+        if not s.get('no_watermark', False) and not os.path.exists(s['wm']):
+            self.status_label.configure(text="Error: Select Watermark Image.", text_color="#AF2324")
             return
 
         self.preview_btn.configure(state="disabled")
@@ -956,21 +1049,25 @@ class PDFWatermarkApp(ctk.CTk):
         thread.start()
 
     def _create_watermarked_image(self, pdf_path, page_num, s, temp_wm_path):
-        if s['wm'].lower().endswith(".svg"):
-            if not os.path.exists(temp_wm_path):
-                drawing = svg2rlg(s['wm'])
-                renderPM.drawToFile(drawing, temp_wm_path, bbox=(0, 0, 1000, 1000))
-            wm_img = Image.open(temp_wm_path).convert("RGBA")
-        else:
-            wm_img = Image.open(s['wm']).convert("RGBA")
+        no_wm = s.get('no_watermark', False)
+        wm_img = None
 
-        if s['opacity'] < 100:
-            alpha = wm_img.split()[3]
-            alpha = ImageEnhance.Brightness(alpha).enhance(s['opacity'] / 100.0)
-            wm_img.putalpha(alpha)
-            
-        if s['rotation'] != 0:
-            wm_img = wm_img.rotate(s['rotation'], expand=True, resample=Image.Resampling.BICUBIC)
+        if not no_wm and s.get('wm') and os.path.exists(s['wm']):
+            if s['wm'].lower().endswith(".svg"):
+                if not os.path.exists(temp_wm_path):
+                    drawing = svg2rlg(s['wm'])
+                    renderPM.drawToFile(drawing, temp_wm_path, bbox=(0, 0, 1000, 1000))
+                wm_img = Image.open(temp_wm_path).convert("RGBA")
+            else:
+                wm_img = Image.open(s['wm']).convert("RGBA")
+
+            if s['opacity'] < 100:
+                alpha = wm_img.split()[3]
+                alpha = ImageEnhance.Brightness(alpha).enhance(s['opacity'] / 100.0)
+                wm_img.putalpha(alpha)
+                
+            if s['rotation'] != 0:
+                wm_img = wm_img.rotate(s['rotation'], expand=True, resample=Image.Resampling.BICUBIC)
 
         is_pdf = pdf_path.lower().endswith('.pdf')
         if is_pdf:
@@ -1014,38 +1111,39 @@ class PDFWatermarkApp(ctk.CTk):
         img = img.resize((final_w, final_h), Image.Resampling.LANCZOS)
         img_w, img_h = img.size
 
-        wm_scale = (int(img_w * (s['size'] / 100.0))) / wm_img.size[0]
-        new_wm_size = (int(wm_img.size[0] * wm_scale), int(wm_img.size[1] * wm_scale))
-        if new_wm_size[0] > 0 and new_wm_size[1] > 0:
-            wm_img = wm_img.resize(new_wm_size, Image.Resampling.LANCZOS)
-            wm_w, wm_h = wm_img.size
-            
-            overlay = Image.new("RGBA", img.size, (255, 255, 255, 0))
+        if not no_wm and wm_img is not None:
+            wm_scale = (int(img_w * (s['size'] / 100.0))) / wm_img.size[0]
+            new_wm_size = (int(wm_img.size[0] * wm_scale), int(wm_img.size[1] * wm_scale))
+            if new_wm_size[0] > 0 and new_wm_size[1] > 0:
+                wm_img = wm_img.resize(new_wm_size, Image.Resampling.LANCZOS)
+                wm_w, wm_h = wm_img.size
+                
+                overlay = Image.new("RGBA", img.size, (255, 255, 255, 0))
 
-            if s['repeat']:
-                spacing_x = int(wm_w * 0.5)
-                spacing_y = int(wm_h * 0.5)
-                
-                for y in range(-wm_h, img_h + wm_h, wm_h + spacing_y):
-                    for x in range(-wm_w, img_w + wm_w, wm_w + spacing_x):
-                        offset = (wm_w // 2) if (y // (wm_h + spacing_y)) % 2 != 0 else 0
-                        overlay.paste(wm_img, (x + offset, y), wm_img)
-            else:
-                paste_x, paste_y = 0, 0
-                
-                if "left" in s['position']: paste_x = s['inset']
-                elif "right" in s['position']: paste_x = img_w - wm_w - s['inset']
-                else: paste_x = (img_w - wm_w) // 2
+                if s['repeat']:
+                    spacing_x = int(wm_w * 0.5)
+                    spacing_y = int(wm_h * 0.5)
                     
-                if "top" in s['position']: paste_y = s['inset']
-                elif "bottom" in s['position']: paste_y = img_h - wm_h - s['inset']
-                else: paste_y = (img_h - wm_h) // 2
+                    for y in range(-wm_h, img_h + wm_h, wm_h + spacing_y):
+                        for x in range(-wm_w, img_w + wm_w, wm_w + spacing_x):
+                            offset = (wm_w // 2) if (y // (wm_h + spacing_y)) % 2 != 0 else 0
+                            overlay.paste(wm_img, (x + offset, y), wm_img)
+                else:
+                    paste_x, paste_y = 0, 0
+                    
+                    if "left" in s['position']: paste_x = s['inset']
+                    elif "right" in s['position']: paste_x = img_w - wm_w - s['inset']
+                    else: paste_x = (img_w - wm_w) // 2
+                        
+                    if "top" in s['position']: paste_y = s['inset']
+                    elif "bottom" in s['position']: paste_y = img_h - wm_h - s['inset']
+                    else: paste_y = (img_h - wm_h) // 2
 
-                paste_x = max(0, min(paste_x, img_w - wm_w))
-                paste_y = max(0, min(paste_y, img_h - wm_h))
-                overlay.paste(wm_img, (paste_x, paste_y), wm_img)
+                    paste_x = max(0, min(paste_x, img_w - wm_w))
+                    paste_y = max(0, min(paste_y, img_h - wm_h))
+                    overlay.paste(wm_img, (paste_x, paste_y), wm_img)
 
-            img = Image.alpha_composite(img, overlay)
+                img = Image.alpha_composite(img, overlay)
 
         return img.convert("RGB")
 
