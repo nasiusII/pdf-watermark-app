@@ -282,6 +282,10 @@ class PDFWatermarkApp(ctk.CTk):
             self.update_recent_wm_dropdown()
         self.toggle_no_watermark()
 
+        self.input_path.trace_add("write", lambda *args: self.update_interface_mode())
+        self.input_mode.trace_add("write", lambda *args: self.update_interface_mode())
+        self.update_interface_mode()
+
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
         # 6. Finalize loading
@@ -330,6 +334,117 @@ class PDFWatermarkApp(ctk.CTk):
             pass
         self.deiconify()
         self.focus_force()
+
+    def update_interface_mode(self):
+        path = self.input_path.get().strip()
+        mode = self.input_mode.get()
+        
+        is_pdf_mode = False
+        is_image_mode = False
+        is_folder_mode = (mode == "folder")
+        
+        valid_image_exts = (".png", ".jpg", ".jpeg", ".webp", ".tiff", ".tif")
+        
+        # 1. Detect the mode
+        if not path or not os.path.exists(path):
+            mode_text = "NO INPUT"
+            badge_color = "#4A4D50"
+            btn_text = "PROCESS"
+        elif not is_folder_mode:
+            # Single File Mode
+            if path.lower().endswith(".pdf"):
+                is_pdf_mode = True
+                mode_text = "PDF MODE"
+                badge_color = "#801C1D"
+                btn_text = "PROCESS PDF"
+            elif path.lower().endswith(valid_image_exts):
+                is_image_mode = True
+                mode_text = "IMAGE MODE"
+                badge_color = "#1F538D" # Beautiful blue
+                btn_text = "PROCESS IMAGE"
+            else:
+                mode_text = "UNKNOWN FILE"
+                badge_color = "#7F8C8D"
+                btn_text = "PROCESS"
+        else:
+            # Folder Mode
+            try:
+                files = os.listdir(path)
+                has_pdf = any(f.lower().endswith(".pdf") and not f.startswith(".") for f in files)
+                has_img = any(f.lower().endswith(valid_image_exts) and not f.startswith(".") for f in files)
+            except Exception:
+                has_pdf = False
+                has_img = False
+                
+            if has_pdf and not has_img:
+                is_pdf_mode = True
+                mode_text = "BATCH PDFs"
+                badge_color = "#AF2324" # Red
+                btn_text = "PROCESS BATCH (PDFs)"
+            elif has_img and not has_pdf:
+                is_image_mode = True
+                mode_text = "BATCH IMAGES"
+                badge_color = "#2E7D32" # Green
+                btn_text = "PROCESS BATCH (IMAGES)"
+            elif has_pdf and has_img:
+                is_pdf_mode = True
+                is_image_mode = True
+                mode_text = "BATCH MIXED"
+                badge_color = "#E65100" # Orange
+                btn_text = "PROCESS BATCH (MIXED)"
+            else:
+                mode_text = "EMPTY FOLDER"
+                badge_color = "#555555"
+                btn_text = "PROCESS BATCH"
+
+        # 2. Update badge & button
+        if hasattr(self, 'mode_badge'):
+            self.mode_badge.configure(text=mode_text, fg_color=badge_color)
+        if hasattr(self, 'process_btn'):
+            self.process_btn.configure(text=btn_text)
+            
+        # 3. Dynamic label updates
+        if hasattr(self, 'in_label'):
+            if is_folder_mode:
+                self.in_label.configure(text="Input Folder:")
+            else:
+                if is_pdf_mode:
+                    self.in_label.configure(text="Input PDF:")
+                elif is_image_mode:
+                    self.in_label.configure(text="Input Image:")
+                else:
+                    self.in_label.configure(text="Input File:")
+
+        # 4. Enable / Disable controls based on detected type
+        # Page range is only for PDF
+        if hasattr(self, 'page_entry'):
+            if is_pdf_mode:
+                self.page_entry.configure(state="normal", fg_color=FIELD_BG)
+                self.page_lbl.configure(text_color=TEXT_COLOR)
+            else:
+                self.page_entry.configure(state="disabled", fg_color="#2A2D34")
+                self.page_lbl.configure(text_color=MUTED_TEXT)
+                
+        # Subfolders per PDF is only for folder mode + PDF
+        if hasattr(self, 'subfolder_chk'):
+            if is_folder_mode and is_pdf_mode:
+                self.subfolder_chk.configure(state="normal", text_color=TEXT_COLOR)
+            else:
+                self.subfolder_chk.configure(state="disabled", text_color=MUTED_TEXT)
+                
+        # Extract title is only for PDF
+        if hasattr(self, 'extract_title_chk'):
+            if is_pdf_mode:
+                self.extract_title_chk.configure(state="normal", text_color=TEXT_COLOR)
+            else:
+                self.extract_title_chk.configure(state="disabled", text_color=MUTED_TEXT)
+                
+        # Combine output to PDF is only for folders
+        if hasattr(self, 'combine_pdf_chk'):
+            if is_folder_mode:
+                self.combine_pdf_chk.configure(state="normal", text_color=TEXT_COLOR)
+            else:
+                self.combine_pdf_chk.configure(state="disabled", text_color=MUTED_TEXT)
 
     def load_settings(self):
         import json
@@ -505,7 +620,13 @@ class PDFWatermarkApp(ctk.CTk):
         self.card1.grid(row=0, column=0, sticky="ew", padx=20, pady=(20, 10))
         self.card1.grid_columnconfigure(1, weight=1)
         
-        ctk.CTkLabel(self.card1, text="Input & Output Files", font=ctk.CTkFont(weight="bold", size=16), text_color=TEXT_COLOR).grid(row=0, column=0, columnspan=3, padx=20, pady=(20, 10), sticky="w")
+        # Header with Title and Mode Badge
+        header_f = ctk.CTkFrame(self.card1, fg_color="transparent")
+        header_f.grid(row=0, column=0, columnspan=3, padx=20, pady=(20, 10), sticky="we")
+        
+        ctk.CTkLabel(header_f, text="Input & Output Files", font=ctk.CTkFont(weight="bold", size=16), text_color=TEXT_COLOR).pack(side="left")
+        self.mode_badge = ctk.CTkLabel(header_f, text="NO INPUT", font=ctk.CTkFont(weight="bold", size=11), text_color="#FFFFFF", fg_color="#555555", corner_radius=10, height=22, width=90)
+        self.mode_badge.pack(side="left", padx=15)
         
         mode_f = ctk.CTkFrame(self.card1, fg_color="transparent")
         mode_f.grid(row=1, column=1, columnspan=2, sticky="w", padx=20, pady=(0, 10))
@@ -542,10 +663,12 @@ class PDFWatermarkApp(ctk.CTk):
         ctk.CTkButton(self.card1, text="Browse", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, command=self.select_out_dir, width=80).grid(row=5, column=2, padx=20, pady=10)
 
         # Pages & Eraser
-        ctk.CTkLabel(self.card1, text="Pages:", text_color=TEXT_COLOR).grid(row=6, column=0, padx=20, pady=(10, 20), sticky="e")
+        self.page_lbl = ctk.CTkLabel(self.card1, text="Pages:", text_color=TEXT_COLOR)
+        self.page_lbl.grid(row=6, column=0, padx=20, pady=(10, 20), sticky="e")
         page_f = ctk.CTkFrame(self.card1, fg_color="transparent")
         page_f.grid(row=6, column=1, columnspan=2, sticky="we", padx=(0, 20), pady=(10, 20))
-        ctk.CTkEntry(page_f, textvariable=self.page_range, placeholder_text="all", width=100, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR).pack(side="left")
+        self.page_entry = ctk.CTkEntry(page_f, textvariable=self.page_range, placeholder_text="all", width=100, fg_color=FIELD_BG, text_color=TEXT_COLOR, border_width=1, border_color=BORDER_COLOR)
+        self.page_entry.pack(side="left")
         
         ctk.CTkButton(page_f, text="Magic Eraser", command=self.open_eraser, width=120, fg_color="transparent", border_width=1, border_color=BORDER_COLOR, text_color=TEXT_COLOR, hover_color=("#E2E4E7", "#2A2D34")).pack(side="left", padx=(20, 10))
         self.erase_lbl = ctk.CTkLabel(page_f, text="Not Set", text_color=MUTED_TEXT)
@@ -937,11 +1060,7 @@ class PDFWatermarkApp(ctk.CTk):
             self.erase_lbl.configure(text="Not Set", text_color="gray")
 
     def on_mode_change(self):
-        mode = self.input_mode.get()
-        if mode == "file":
-            self.in_label.configure(text="Input PDF:")
-        else:
-            self.in_label.configure(text="Input Folder:")
+        self.update_interface_mode()
             
     def toggle_aspect(self):
         if self.keep_aspect.get():
