@@ -768,6 +768,16 @@ class PDFWatermarkApp(ctk.CTk):
             
         self._toggle_middle_panel("settings", build)
 
+    def log_app_error(self, msg):
+        import datetime
+        log_file = os.path.join(os.path.dirname(__file__), "app_error.log")
+        timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        try:
+            with open(log_file, "a", encoding="utf-8") as f:
+                f.write(f"[{timestamp}] {msg}\n")
+        except Exception:
+            pass
+
     def open_logs(self):
         def build(parent):
             frame = ctk.CTkFrame(parent, fg_color=PANEL_COLOR, corner_radius=15)
@@ -778,12 +788,35 @@ class PDFWatermarkApp(ctk.CTk):
             log_box = ctk.CTkTextbox(frame, fg_color=FIELD_BG, text_color=TEXT_COLOR, font=ctk.CTkFont(family="Courier", size=12))
             log_box.pack(fill="both", expand=True, padx=15, pady=10)
             
+            log_file = os.path.join(os.path.dirname(__file__), "app_error.log")
             log_box.insert("0.0", "--- Application Started ---\n")
-            log_box.insert("end", "Loaded settings & modules successfully...\n")
-            log_box.insert("end", f"Current Output directory: {self.output_dir.get()}\n")
+            log_box.insert("end", f"Current Output directory: {self.output_dir.get()}\n\n")
+            
+            if os.path.exists(log_file):
+                try:
+                    with open(log_file, "r", encoding="utf-8") as f:
+                        log_content = f.read()
+                    log_box.insert("end", "--- Error Logs ---\n" + log_content)
+                except Exception as e:
+                    log_box.insert("end", f"Error reading log file: {e}\n")
+            else:
+                log_box.insert("end", "No errors recorded.\n")
+                
             log_box.configure(state="disabled")
             
-            ctk.CTkButton(frame, text="Close", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, command=self._close_middle_panel).pack(pady=10)
+            def clear_logs():
+                if os.path.exists(log_file):
+                    try:
+                        os.remove(log_file)
+                    except Exception:
+                        pass
+                self._close_middle_panel()
+                self.open_logs()
+                
+            btn_frame = ctk.CTkFrame(frame, fg_color="transparent")
+            btn_frame.pack(pady=10)
+            ctk.CTkButton(btn_frame, text="Clear Logs", fg_color="transparent", border_width=1, border_color=BORDER_COLOR, text_color=TEXT_COLOR, hover_color=("#E2E4E7", "#2A2D34"), command=clear_logs).pack(side="left", padx=5)
+            ctk.CTkButton(btn_frame, text="Close", fg_color=ACCENT_COLOR, hover_color=HOVER_COLOR, command=self._close_middle_panel).pack(side="left", padx=5)
             
         self._toggle_middle_panel("logs", build)
 
@@ -988,15 +1021,30 @@ class PDFWatermarkApp(ctk.CTk):
             self.status_label.configure(text="Error: Select Input File/Folder.", text_color="#AF2324")
             return
 
+        if s['mode'] == 'folder' and not os.path.isdir(s['input']):
+            self.status_label.configure(text="Error: Selected path is not a folder.", text_color="#AF2324")
+            return
+        if s['mode'] == 'file' and not os.path.isfile(s['input']):
+            self.status_label.configure(text="Error: Selected path is not a file.", text_color="#AF2324")
+            return
+
         if not s.get('no_watermark', False) and not os.path.exists(s['wm']):
             self.status_label.configure(text="Error: Select Watermark Image.", text_color="#AF2324")
             return
             
         target_pdf = s['input']
         if s['mode'] == 'folder':
-            pdfs = [os.path.join(s['input'], f) for f in os.listdir(s['input']) if f.lower().endswith(".pdf")]
+            valid_exts = (".pdf", ".png", ".jpg", ".jpeg", ".webp", ".tiff", ".tif")
+            try:
+                pdfs = [os.path.join(s['input'], f) for f in os.listdir(s['input']) if f.lower().endswith(valid_exts)]
+            except Exception as e:
+                import traceback
+                self.log_app_error("Error listing directory for preview:\n" + traceback.format_exc())
+                self.status_label.configure(text="Error reading input folder.", text_color="#AF2324")
+                return
+                
             if not pdfs:
-                self.status_label.configure(text="Error: No PDFs found.", text_color="#AF2324")
+                self.status_label.configure(text="Error: No valid files found in folder.", text_color="#AF2324")
                 return
             target_pdf = pdfs[0]
 
@@ -1021,6 +1069,8 @@ class PDFWatermarkApp(ctk.CTk):
             self.update_status("Preview generated.", "#28A745")
         except Exception as e:
             self.update_status("Preview Error", "#AF2324")
+            import traceback
+            self.log_app_error("Preview error traceback:\n" + traceback.format_exc())
             print(e)
         finally:
             self.after(0, lambda: self.preview_btn.configure(state="normal"))
@@ -1034,6 +1084,13 @@ class PDFWatermarkApp(ctk.CTk):
             
         if not os.path.exists(s['input']):
             self.status_label.configure(text="Error: Select Input File/Folder.", text_color="#AF2324")
+            return
+
+        if s['mode'] == 'folder' and not os.path.isdir(s['input']):
+            self.status_label.configure(text="Error: Selected path is not a folder.", text_color="#AF2324")
+            return
+        if s['mode'] == 'file' and not os.path.isfile(s['input']):
+            self.status_label.configure(text="Error: Selected path is not a file.", text_color="#AF2324")
             return
 
         if not s.get('no_watermark', False) and not os.path.exists(s['wm']):
@@ -1168,82 +1225,92 @@ class PDFWatermarkApp(ctk.CTk):
             processed_count = 0
             
             for pdf_idx, pdf_path in enumerate(pdfs):
-                is_pdf = pdf_path.lower().endswith('.pdf')
-                if is_pdf:
-                    doc = fitz.open(pdf_path)
-                    total_pages = len(doc)
-                    pages_to_process = parse_page_ranges(s['pages'], total_pages)
-                    doc.close()
-                else:
-                    pages_to_process = [0]
-                
-                pdf_name = Path(pdf_path).stem
-                
-                current_out_dir = out_dir
-                if s['mode'] == 'folder' and s.get('create_subfolders', False):
-                    current_out_dir = out_dir / pdf_name
-                    os.makedirs(current_out_dir, exist_ok=True)
-                
-                pdf_images = []
-                for i, page_num in enumerate(pages_to_process):
-                    self.update_status(f"Processing '{pdf_name}' - Page {page_num+1} ({i+1}/{len(pages_to_process)})")
-                    
-                    img = self._create_watermarked_image(pdf_path, page_num, s, temp_wm)
-                    if s.get('combine_pdf'):
-                        pdf_images.append(img.copy())
-                    
-                    ext = s['fmt'].lower()
-                    if ext == "jpeg": ext = "jpg"
-                    
-                    filename = f"p{page_num + 1}_{pdf_name}.{ext}"
-                    if s['extract_title'] and is_pdf:
-                        title = self._extract_title_from_page(pdf_path, page_num)
-                        if title:
-                            if len(pages_to_process) > 1:
-                                filename = f"p{page_num + 1}_{title}.{ext}"
-                            else:
-                                filename = f"{title}.{ext}"
-                    elif not is_pdf:
-                        filename = f"{pdf_name}.{ext}"
-
-                    out_file = current_out_dir / filename
-                    
-                    if s['fmt'] == "PNG":
-                        img.save(out_file, "PNG")
+                try:
+                    is_pdf = pdf_path.lower().endswith('.pdf')
+                    if is_pdf:
+                        doc = fitz.open(pdf_path)
+                        total_pages = len(doc)
+                        pages_to_process = parse_page_ranges(s['pages'], total_pages)
+                        doc.close()
                     else:
-                        format_val = "JPEG" if s['fmt'] == "JPEG" else "WEBP"
-                        if s.get('keep_original_size', False):
-                            img.save(out_file, format_val, quality=s.get('image_quality', 95))
+                        pages_to_process = [0]
+                    
+                    pdf_name = Path(pdf_path).stem
+                    
+                    current_out_dir = out_dir
+                    if s['mode'] == 'folder' and s.get('create_subfolders', False):
+                        current_out_dir = out_dir / pdf_name
+                        os.makedirs(current_out_dir, exist_ok=True)
+                    
+                    pdf_images = []
+                    for i, page_num in enumerate(pages_to_process):
+                        self.update_status(f"Processing '{pdf_name}' - Page {page_num+1} ({i+1}/{len(pages_to_process)})")
+                        
+                        img = self._create_watermarked_image(pdf_path, page_num, s, temp_wm)
+                        if s.get('combine_pdf'):
+                            pdf_images.append(img.copy())
+                        
+                        ext = s['fmt'].lower()
+                        if ext == "jpeg": ext = "jpg"
+                        
+                        filename = f"p{page_num + 1}_{pdf_name}.{ext}"
+                        if s['extract_title'] and is_pdf:
+                            title = self._extract_title_from_page(pdf_path, page_num)
+                            if title:
+                                if len(pages_to_process) > 1:
+                                    filename = f"p{page_num + 1}_{title}.{ext}"
+                                else:
+                                    filename = f"{title}.{ext}"
+                        elif not is_pdf:
+                            filename = f"{pdf_name}.{ext}"
+
+                        out_file = current_out_dir / filename
+                        
+                        if s['fmt'] == "PNG":
+                            img.save(out_file, "PNG")
                         else:
-                            quality = 95
-                            while quality > 10:
-                                img.save(out_file, format_val, quality=quality)
-                                if os.path.getsize(out_file) < s['target_kb'] * 1024:
-                                    break
-                                quality -= 10
-                            
-                    processed_count += 1
+                            format_val = "JPEG" if s['fmt'] == "JPEG" else "WEBP"
+                            if s.get('keep_original_size', False):
+                                img.save(out_file, format_val, quality=s.get('image_quality', 95))
+                            else:
+                                quality = 95
+                                while quality > 10:
+                                    img.save(out_file, format_val, quality=quality)
+                                    if os.path.getsize(out_file) < s['target_kb'] * 1024:
+                                        break
+                                    quality -= 10
+                                
+                        processed_count += 1
+                        
+                        if s['mode'] == 'file':
+                            self.after(0, self.progress_bar.set, (i+1)/len(pages_to_process))
+                        else:
+                            overall_prog = (pdf_idx / total_pdfs) + ((i+1)/len(pages_to_process) * (1/total_pdfs))
+                            self.after(0, self.progress_bar.set, overall_prog)
                     
-                    if s['mode'] == 'file':
-                        self.after(0, self.progress_bar.set, (i+1)/len(pages_to_process))
-                    else:
-                        overall_prog = (pdf_idx / total_pdfs) + ((i+1)/len(pages_to_process) * (1/total_pdfs))
-                        self.after(0, self.progress_bar.set, overall_prog)
-                
-                if s.get('combine_pdf') and pdf_images:
-                    self.update_status(f"Saving combined PDF for '{pdf_name}'...")
-                    pdf_out = current_out_dir / f"{pdf_name}_watermark.pdf"
-                    rgb_images = [im.convert('RGB') for im in pdf_images]
-                    if len(rgb_images) > 1:
-                        rgb_images[0].save(pdf_out, save_all=True, append_images=rgb_images[1:])
-                    else:
-                        rgb_images[0].save(pdf_out)
-
+                    if s.get('combine_pdf') and pdf_images:
+                        self.update_status(f"Saving combined PDF for '{pdf_name}'...")
+                        pdf_out = current_out_dir / f"{pdf_name}_watermark.pdf"
+                        rgb_images = [im.convert('RGB') for im in pdf_images]
+                        if len(rgb_images) > 1:
+                            rgb_images[0].save(pdf_out, save_all=True, append_images=rgb_images[1:])
+                        else:
+                            rgb_images[0].save(pdf_out)
+                            
+                except Exception as file_error:
+                    import traceback
+                    import time
+                    err_msg = f"Error processing file '{pdf_path}':\n" + traceback.format_exc()
+                    self.log_app_error(err_msg)
+                    self.update_status(f"Skipped {Path(pdf_path).name} (Error saved to log)", "#AF2324")
+                    time.sleep(1.5)
 
             self.update_status(f"Done! {processed_count} images saved.", "#28A745")
             
         except Exception as e:
+            import traceback
             self.update_status("Processing Error", "#AF2324")
+            self.log_app_error("Global processing error:\n" + traceback.format_exc())
             print(e)
         finally:
             if os.path.exists(temp_wm):
