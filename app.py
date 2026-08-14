@@ -1422,7 +1422,7 @@ class PDFWatermarkApp(ctk.CTk):
                     pdf_name = Path(pdf_path).stem
                     
                     current_out_dir = out_dir
-                    if s['mode'] == 'folder' and s.get('create_subfolders', False):
+                    if s['mode'] == 'folder' and s.get('create_subfolders', False) and is_pdf:
                         current_out_dir = out_dir / pdf_name
                         os.makedirs(current_out_dir, exist_ok=True)
                     
