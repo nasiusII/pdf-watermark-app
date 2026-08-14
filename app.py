@@ -1,26 +1,14 @@
 import os
 import io
-import fitz
 import threading
 from PIL import Image, ImageEnhance, ImageChops
 from pathlib import Path
-from svglib.svglib import svg2rlg
-from reportlab.graphics import renderPM
 import customtkinter as ctk
 from tkinter import filedialog
 import subprocess
 import platform
-import cv2
-import numpy as np
 from PIL import ImageTk
-import pytesseract
 import re
-
-if platform.system() == 'Darwin':
-    for t_path in ['/opt/homebrew/bin/tesseract', '/usr/local/bin/tesseract']:
-        if os.path.exists(t_path):
-            pytesseract.pytesseract.tesseract_cmd = t_path
-            break
 
 ctk.set_appearance_mode("Dark")
 ctk.set_default_color_theme("blue")
@@ -223,11 +211,20 @@ class EraserPanel(ctk.CTkFrame):
 class PDFWatermarkApp(ctk.CTk):
     def __init__(self):
         super().__init__()
+        self.withdraw()  # Hide main window during load
 
         self.title("PDF to Image Watermark Pro")
         self.geometry("1300x900")
         self.minsize(1100, 800)
         self.configure(fg_color=BG_COLOR)
+
+        # 1. Show splash
+        self.show_splash()
+
+        # 2. Setup variables
+        self.splash_status.configure(text="Зареждане на конфигурации...")
+        self.splash_progress.set(0.3)
+        self.splash.update()
 
         # Variables
         self.input_mode = ctk.StringVar(value="file")
@@ -260,8 +257,22 @@ class PDFWatermarkApp(ctk.CTk):
         self.recent_watermarks = []
         self.recent_wm_map = {}
 
+        # 3. Load settings
+        self.splash_status.configure(text="Зареждане на потребителски настройки...")
+        self.splash_progress.set(0.5)
+        self.splash.update()
         self.load_settings()
+
+        # 4. Load images
+        self.splash_status.configure(text="Зареждане на графични ресурси...")
+        self.splash_progress.set(0.7)
+        self.splash.update()
         self.load_images()
+
+        # 5. Build UI
+        self.splash_status.configure(text="Изграждане на потребителски интерфейс...")
+        self.splash_progress.set(0.9)
+        self.splash.update()
         self.setup_ui()
         
         # Ensure recent watermarks dropdown is populated & initial state synced
@@ -272,6 +283,53 @@ class PDFWatermarkApp(ctk.CTk):
         self.toggle_no_watermark()
 
         self.protocol("WM_DELETE_WINDOW", self.on_close)
+
+        # 6. Finalize loading
+        self.splash_status.configure(text="Готово!")
+        self.splash_progress.set(1.0)
+        self.splash.update()
+
+        # Short delay to see "Done"
+        self.after(200, self._finish_startup)
+
+    def show_splash(self):
+        self.splash = ctk.CTkToplevel(self)
+        self.splash.overrideredirect(True)
+        self.splash.attributes("-topmost", True)
+        
+        # Center the window
+        width = 450
+        height = 250
+        screen_w = self.splash.winfo_screenwidth()
+        screen_h = self.splash.winfo_screenheight()
+        x = (screen_w - width) // 2
+        y = (screen_h - height) // 2
+        self.splash.geometry(f"{width}x{height}+{x}+{y}")
+        
+        self.splash.configure(fg_color="#141619")
+        
+        frame = ctk.CTkFrame(self.splash, fg_color="#1F2228", corner_radius=15, border_width=2, border_color="#AF2324")
+        frame.pack(fill="both", expand=True, padx=2, pady=2)
+        
+        title_lbl = ctk.CTkLabel(frame, text="PDF & Image Watermark Pro", font=ctk.CTkFont(family="Inter", size=22, weight="bold"), text_color="#FFFFFF")
+        title_lbl.pack(pady=(45, 10))
+        
+        self.splash_status = ctk.CTkLabel(frame, text="Инициализиране на приложението...", font=ctk.CTkFont(family="Inter", size=13), text_color="#A0A5B0")
+        self.splash_status.pack(pady=5)
+        
+        self.splash_progress = ctk.CTkProgressBar(frame, width=320, height=8, corner_radius=4, progress_color="#AF2324", fg_color="#2A2D34")
+        self.splash_progress.pack(pady=(25, 20))
+        self.splash_progress.set(0.1)
+        
+        self.splash.update()
+
+    def _finish_startup(self):
+        try:
+            self.splash.destroy()
+        except:
+            pass
+        self.deiconify()
+        self.focus_force()
 
     def load_settings(self):
         import json
@@ -840,6 +898,7 @@ class PDFWatermarkApp(ctk.CTk):
             self.status_label.configure(text="Error: Valid input PDF required", text_color="#AF2324")
             return
             
+        import fitz
         target_pdf = s['input']
         if s['mode'] == 'folder':
             pdfs = [os.path.join(s['input'], f) for f in os.listdir(s['input']) if f.lower().endswith(".pdf")]
@@ -1112,6 +1171,8 @@ class PDFWatermarkApp(ctk.CTk):
         if not no_wm and s.get('wm') and os.path.exists(s['wm']):
             if s['wm'].lower().endswith(".svg"):
                 if not os.path.exists(temp_wm_path):
+                    from svglib.svglib import svg2rlg
+                    from reportlab.graphics import renderPM
                     drawing = svg2rlg(s['wm'])
                     renderPM.drawToFile(drawing, temp_wm_path, bbox=(0, 0, 1000, 1000))
                 wm_img = Image.open(temp_wm_path).convert("RGBA")
@@ -1128,6 +1189,7 @@ class PDFWatermarkApp(ctk.CTk):
 
         is_pdf = pdf_path.lower().endswith('.pdf')
         if is_pdf:
+            import fitz
             doc = fitz.open(pdf_path)
             page = doc.load_page(page_num)
             zoom = 2.0
@@ -1141,6 +1203,8 @@ class PDFWatermarkApp(ctk.CTk):
         if self.erase_rect:
             ex, ey, ew, eh = self.erase_rect
             if ew > 0 and eh > 0:
+                import cv2
+                import numpy as np
                 cv_img = np.array(img)
                 cv_img = cv_img[:, :, ::-1].copy()
                 
@@ -1228,6 +1292,7 @@ class PDFWatermarkApp(ctk.CTk):
                 try:
                     is_pdf = pdf_path.lower().endswith('.pdf')
                     if is_pdf:
+                        import fitz
                         doc = fitz.open(pdf_path)
                         total_pages = len(doc)
                         pages_to_process = parse_page_ranges(s['pages'], total_pages)
@@ -1326,6 +1391,7 @@ class PDFWatermarkApp(ctk.CTk):
         self.after(0, lambda: self.status_label.configure(text=status_text, text_color=color))
 
     def _extract_title_from_page(self, pdf_path, page_num):
+        import fitz
         doc = fitz.open(pdf_path)
         page = doc.load_page(page_num)
         
@@ -1366,6 +1432,13 @@ class PDFWatermarkApp(ctk.CTk):
         doc.close()
         
         try:
+            import pytesseract
+            if platform.system() == 'Darwin' and not getattr(self, '_tesseract_configured', False):
+                for t_path in ['/opt/homebrew/bin/tesseract', '/usr/local/bin/tesseract']:
+                    if os.path.exists(t_path):
+                        pytesseract.pytesseract.tesseract_cmd = t_path
+                        break
+                self._tesseract_configured = True
             data = pytesseract.image_to_data(img, lang="bul+eng", output_type=pytesseract.Output.DICT)
             max_height = -1
             best_ocr_text = ""
