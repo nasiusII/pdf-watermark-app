@@ -1036,7 +1036,7 @@ class PDFWatermarkApp(ctk.CTk):
         if s['mode'] == 'folder':
             valid_exts = (".pdf", ".png", ".jpg", ".jpeg", ".webp", ".tiff", ".tif")
             try:
-                pdfs = [os.path.join(s['input'], f) for f in os.listdir(s['input']) if f.lower().endswith(valid_exts)]
+                pdfs = [os.path.join(s['input'], f) for f in os.listdir(s['input']) if f.lower().endswith(valid_exts) and not f.startswith(".")]
             except Exception as e:
                 import traceback
                 self.log_app_error("Error listing directory for preview:\n" + traceback.format_exc())
@@ -1215,7 +1215,7 @@ class PDFWatermarkApp(ctk.CTk):
             if s['mode'] == 'file':
                 pdfs = [s['input']]
             else:
-                pdfs = [os.path.join(s['input'], f) for f in os.listdir(s['input']) if f.lower().endswith(valid_exts)]
+                pdfs = [os.path.join(s['input'], f) for f in os.listdir(s['input']) if f.lower().endswith(valid_exts) and not f.startswith(".")]
                 
             total_pdfs = len(pdfs)
             if total_pdfs == 0:
